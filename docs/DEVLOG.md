@@ -1,5 +1,19 @@
 # Starwheel — Devlog
 
+## v0.2.0 — M2: twelve nights (2026-12-10)
+
+The orrery now holds twelve nights, pars 5, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15 — strictly increasing from Night 3 on, each solver-certified, each with its own identity (layout, rings, gears, par). The late nights are a different game from the early ones: sparse lenses and tight deadlines mean every turn is a positioning decision, and the last three nights combine the systems the first three only hinted at.
+
+**The new nights:** Night 4 The Long Arc (par 7, six stars, two double-lights); Night 5 Seven Lanterns (par 8, seven collectors, the last due on the final turn); Night 6 The Shadow Moon (par 9 — the first moon and the first prism: the direct beam to Alnair dies at the moon, only the prism's bend reaches it); Night 7 Counterweight (par 10 — the Star Ring turns against the Sun Ring, −1); Night 8 The Comet's Gift (par 11 — a comet at turn 5 lights Gienah for free); Night 9 Twin Gears (par 12 — the Moon Ring is geared to the Star Ring, −1); Night 10 Eclipse Road (par 13 — a moon guards the road, sparse lenses, no slack); Night 11 The Double Turn (par 14 — the Star Ring turns twice per Sun Ring step, +2, so it can only sit on even spokes); Night 12 The Grand Orrery (par 15 — gear + two moons + prism + comet, eight stars, no slack anywhere).
+
+**The systems, planted:** gear linkage is load-bearing on Nights 3, 7, 9, 11, 12 (the linkage-blind solver finds nothing on any of them); shadow moons are load-bearing on Nights 6, 10, 12 (the shadow-blind solver's plan dies at the moon); comets are seeds on Nights 8 and 12 — they fire in real play and light their star when the player waits for them, a real alternative to rotating for it, not yet the deciding factor (M4 owns that). The bot harness proves it all: decision bot clears all 12 at par; random acting wins 0/500 on every night; no-input, rotate-first and rotate-outermost lose everywhere. Smoke is 257 checks.
+
+**Fixed:** the stale deadline warning after Restart (M1 live finding) — a "one turn left" warning could fire on a fresh night's first paint; warnings now require turn ≥ 1, and the fresh-night paint is suppressed. The render check covers the regression (restart Night 3, no toast at turn 0) plus a Night 6 shadow playthrough at par 9, the Night 8 comet firing live, and the Night 12 grand orrery clearing at par 15.
+
+**Solver speed:** the BFS now uses parent pointers instead of copying the whole path per state, and an index-based queue head instead of `shift()` — the bot harness runs in under a second, and the comet levels solve in ~400ms instead of crawling. Same results, same order.
+
+**What the search taught:** two-link levels collapse — with two followers on one driver the orrery has a single rotatable ring and only 8 reachable offset states, so pars cap near 8 and most geometries are unsolvable. The late ladder uses one link per night instead. And a comet is only load-bearing by construction when its star sits on a spoke no beam can reach (a moon-blocked spoke); with free rings every spoke is reachable, so the M2 comets are honest seeds and M4 will tighten them.
+
 ## v0.1.0 — M1: the orrery turns (2026-12-10)
 
 The first night is lit. An astronomer's observatory on a mountain peak: three concentric brass rings around a central sun-lamp, star-lens crystals riding the rings, collector crystals on the dome rim, layered mountain ridges and a starfield sky behind, the copper dome and a telescope silhouette holding the back of the terrace.
