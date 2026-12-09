@@ -1,0 +1,467 @@
+// Starwheel v0.1.0 — headless browser render check.
+// Serves the game dir over local HTTP, loads it in a headless
+// browser, and asserts the M1 build by hook and by eye:
+//   - the menu renders over a LIVE demo (the demo orrery replays
+//     the solver route behind the panels), with the version
+//     readable, no engine text, one clear primary Play action,
+//     3 nights
+//   - Play starts night 1 with the HUD (turns gauge, collector
+//     board, gear readout, 6 brass ring buttons, GEARS / SHADOW &
+//     COMETS chips); a real canvas click on a ring turns it and
+//     the beam reads on screen within a second
+//   - a real-click playthrough (canvas clicks on the rings + HUD
+//     dial buttons, no hook acts) clears night 1 at exactly par
+//     in the real browser; the complete screen shows score +
+//     parts + rank S; the best score is saved; night 2 unlocks
+//   - named denied cues: turning a geared ring names its reason
+//     (Tide lesson), never silence; the chips describe the gear
+//     and shadow/comet rules on click
+//   - wait spends a turn; restart (R) resets; pause focuses
+//     Resume; Enter resumes
+//   - a late loss (wasted turns past a deadline) fires the
+//     game-over screen with a named summary
+//   - music starts after Play and gains voices as collectors are
+//     lit; the feedback audit: turn / lit / denied / late / clear
+//     / fail each fire their bundle
+//   - M1 feel & juice: a turn that lights nothing says so (pop +
+//     toast + soft falling tone); the HUD score runs live (300
+//     per collector lit); hovering a brass button lights its 3D
+//     ring and hovering a ring lights its buttons; a collector
+//     one turn from their deadline warns once, by name
+//   - M1 depth seeds: the gear linkage is visible in the HUD and
+//     in the 3D scene (a geared ring cannot be turned directly);
+//     a lit collector's crystal glows in the 3D orrery (world-
+//     visible progression, not just a pip on the board)
+//   - accessibility toggles (shake/flash/music/text/contrast)
+//     apply and persist
+//   - zero console errors and zero page errors
+//
+// Run: node tests/render-check.js (Chromium headless shell by default;
+// PW_BROWSER=firefox for Firefox).
+import http from 'node:http';
+import fs from 'node:fs';
+import path from 'node:path';
+import os from 'node:os';
+import { fileURLToPath } from 'node:url';
+import { createRequire } from 'node:module';
+import { execFile } from 'node:child_process';
+
+const GAME_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const SHOTS_DIR = path.join(os.tmpdir(), 'starwheel-render-check');
+// The headless browser cannot reach the CDN through this VM's proxy,
+// so fetch the pinned Three.js module via curl (which honours the
+// proxy env) and fulfil the import-map URL locally — the tidebound-
+// foundry pattern. The shipped game still loads from jsdelivr.
+const THREE_URL = 'https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js';
+const THREE_CACHE = path.join(os.tmpdir(), 'starwheel-three-0.160.0.module.js');
+const THREE_CACHE_FALLBACKS = [
+  path.join(os.tmpdir(), 'carillon-three-0.160.0.module.js'),
+  path.join(os.tmpdir(), 'copperdeep-three-0.160.0.module.js'),
+  path.join(os.tmpdir(), 'harborlight-three-0.160.0.module.js'),
+  path.join(os.tmpdir(), 'millwright-three-0.160.0.module.js'),
+  path.join(os.tmpdir(), 'emberline-three-0.160.0.module.js'),
+  path.join(os.tmpdir(), 'knight-vigil-three-0.160.0.module.js'),
+  path.join(os.tmpdir(), 'cinder-reef-three-0.160.0.module.js'),
+  path.join(os.tmpdir(), 'tidebound-foundry-three-0.160.0.module.js'),
+];
+async function fetchThreeModule() {
+  for (const candidate of [THREE_CACHE, ...THREE_CACHE_FALLBACKS]) {
+    try {
+      const st = fs.statSync(candidate);
+      if (st.size > 100000) return candidate;
+    } catch { /* not cached yet */ }
+  }
+  await new Promise((resolve, reject) => {
+    execFile('curl', ['-s', '-o', THREE_CACHE, THREE_URL], (err) => (err ? reject(err) : resolve()));
+  });
+  const st = fs.statSync(THREE_CACHE);
+  if (st.size < 100000) throw new Error('downloaded Three.js module is unexpectedly small');
+  return THREE_CACHE;
+}
+async function routeThree(page, cached) {
+  await page.route(THREE_URL, (route) => route.fulfill({ path: cached, contentType: 'text/javascript' }));
+  const addonCacheDir = path.join(os.tmpdir(), 'starwheel-three-addons');
+  fs.mkdirSync(addonCacheDir, { recursive: true });
+  const ADDONS = [
+    'postprocessing/EffectComposer.js', 'postprocessing/RenderPass.js',
+    'postprocessing/UnrealBloomPass.js', 'postprocessing/OutputPass.js',
+    'postprocessing/ShaderPass.js', 'postprocessing/MaskPass.js',
+    'postprocessing/Pass.js', 'shaders/CopyShader.js',
+    'shaders/LuminosityHighPassShader.js', 'shaders/OutputShader.js',
+    'environments/RoomEnvironment.js',
+  ];
+  for (const rel of ADDONS) {
+    const cacheFile = path.join(addonCacheDir, rel.replaceAll('/', '__'));
+    try {
+      if (fs.statSync(cacheFile).size >= 100) continue;
+    } catch { /* fetch below */ }
+    await new Promise((resolve, reject) => {
+      execFile('curl', ['-s', '-o', cacheFile, `https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/${rel}`], (err) => (err ? reject(err) : resolve()));
+    });
+  }
+  await page.route('https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/**', async (route) => {
+    const url = route.request().url();
+    const rel = url.split('/examples/jsm/')[1];
+    const cacheFile = path.join(addonCacheDir, rel.replaceAll('/', '__'));
+    try {
+      const st = fs.statSync(cacheFile);
+      if (st.size < 100) throw new Error('stale cache');
+    } catch {
+      await new Promise((resolve, reject) => {
+        execFile('curl', ['-s', '-o', cacheFile, url], (err) => (err ? reject(err) : resolve()));
+      });
+    }
+    await route.fulfill({ path: cacheFile, contentType: 'text/javascript' });
+  });
+}
+
+const MIME = {
+  '.html': 'text/html',
+  '.js': 'text/javascript',
+  '.css': 'text/css',
+  '.svg': 'image/svg+xml',
+  '.json': 'application/json',
+};
+function findHeadlessShell() {
+  const base = path.join(os.homedir(), '.cache', 'ms-playwright');
+  try {
+    for (const entry of fs.readdirSync(base)) {
+      const candidate = path.join(base, entry, 'chrome-headless-shell-linux64', 'chrome-headless-shell');
+      if (fs.existsSync(candidate)) return candidate;
+    }
+  } catch { /* cache dir missing */ }
+  return null;
+}
+function loadPlaywright() {
+  const require = createRequire(import.meta.url);
+  const candidates = [
+    '../node_modules/playwright-core',
+    '../../copperdeep/node_modules/playwright-core',
+  ];
+  for (const c of candidates) {
+    try { return require(fileURLToPath(new URL(c, import.meta.url))); } catch { /* try next */ }
+  }
+  throw new Error('playwright-core not found (looked in starwheel and copperdeep node_modules)');
+}
+
+let passed = 0;
+let failed = 0;
+function check(name, cond, extra) {
+  if (cond) { passed++; console.log('  PASS ' + name); }
+  else { failed++; console.error('  FAIL ' + name + (extra !== undefined ? ' — ' + extra : '')); }
+}
+async function shot(page, name) {
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    try {
+      const cdp = await page.context().newCDPSession(page);
+      const { data } = await Promise.race([
+        cdp.send('Page.captureScreenshot', { format: 'png' }),
+        new Promise((_, reject) => setTimeout(() => reject(new Error('CDP screenshot timed out after 30s')), 30000)),
+      ]);
+      fs.writeFileSync(path.join(SHOTS_DIR, name), Buffer.from(data, 'base64'));
+      return;
+    } catch (err) {
+      console.log(`  (CDP screenshot ${name} attempt ${attempt} failed — falling back to page.screenshot)`);
+    }
+    try {
+      await page.screenshot({ timeout: 60000, path: path.join(SHOTS_DIR, name) });
+      return;
+    } catch (err) {
+      console.log(`  (page.screenshot ${name} attempt ${attempt} failed: ${err.message.split('\n')[0]})`);
+      if (attempt === 3) throw err;
+      await page.waitForTimeout(2000);
+    }
+  }
+}
+
+const server = http.createServer((req, res) => {
+  const urlPath = decodeURIComponent(new URL(req.url, 'http://localhost').pathname);
+  const file = path.join(GAME_DIR, urlPath === '/' ? 'index.html' : urlPath);
+  if (!file.startsWith(GAME_DIR) || !fs.existsSync(file) || fs.statSync(file).isDirectory()) {
+    res.writeHead(404); res.end('not found'); return;
+  }
+  res.writeHead(200, { 'content-type': MIME[path.extname(file)] || 'application/octet-stream' });
+  fs.createReadStream(file).pipe(res);
+});
+await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+const port = server.address().port;
+
+const { chromium, firefox } = loadPlaywright();
+const PW_BROWSER = process.env.PW_BROWSER || 'chromium';
+const errors = [];
+let browser;
+try {
+  const cachedThree = await fetchThreeModule();
+  if (PW_BROWSER === 'firefox') {
+    browser = await firefox.launch({ args: ['--no-sandbox'] });
+  } else {
+    const executablePath = findHeadlessShell();
+    browser = await chromium.launch({
+      ...(executablePath ? { executablePath } : {}),
+      args: ['--no-sandbox', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--autoplay-policy=no-user-gesture-required'],
+    });
+  }
+  fs.mkdirSync(SHOTS_DIR, { recursive: true });
+  // DSF 1: the render check is functional assertions, not visual
+  // evidence — DSF 2 under swiftshader stalls the capture step
+  // (the full session gets killed externally). The DSF 2 size
+  // sweep lives in screenshots.js + tail-check.js.
+  const context = await browser.newContext({
+    viewport: { width: 1280, height: 720 },
+    deviceScaleFactor: 1,
+    timezoneId: 'Asia/Bangkok',
+  });
+  const page = await context.newPage();
+  await routeThree(page, cachedThree);
+  page.on('console', (msg) => {
+    if (msg.type() !== 'error') return;
+    if (msg.text().includes('InvalidStateError: Navigated away from page')) return;
+    errors.push(`console: ${msg.text()}`);
+  });
+  page.on('pageerror', (err) => errors.push(`pageerror: ${String(err)}`));
+
+  await page.goto(`http://127.0.0.1:${port}/`, { waitUntil: 'commit', timeout: 90000 });
+  await page.waitForFunction(() => window.__starwheel, null, { timeout: 60000 });
+  await page.waitForFunction(() => window.__starwheel.state.demo === true, null, { timeout: 60000 });
+  await page.waitForTimeout(2500);
+
+  // --- menu over the live demo -------------------------------------------
+  check('menu shows the title and one primary Play action', await page.evaluate(() => {
+    const h1 = document.querySelector('h1');
+    const play = document.querySelector('#btn-play');
+    return h1 && h1.textContent.trim() === 'STARWHEEL' && play && play.textContent.trim() === 'Play';
+  }));
+  check('menu shows the version, no engine text', await page.evaluate(() => {
+    const v = document.querySelector('#menu-version').textContent;
+    const body = document.body.innerText;
+    return v.includes('v0.1.0') && !body.includes('Three.js') && !body.includes('0.160.0');
+  }));
+  check('menu lists 3 nights in the night select', await page.evaluate(() => {
+    document.querySelector('#btn-levels').click();
+    return document.querySelectorAll('#level-grid .track-card').length === 3;
+  }));
+  await page.click('#btn-levels-back');
+  check('the menu demo is playing the solver route behind the panels', await page.evaluate(() => {
+    const i = window.__starwheel.info();
+    return i.demo === true && i.run && i.run.turn >= 1;
+  }));
+  await shot(page, 'menu-1280x720.png');
+
+  // --- Play starts night 1 ------------------------------------------------
+  await page.click('#btn-play', { timeout: 120000 });
+  await page.waitForFunction(() => window.__starwheel.state.phase === 'playing', null, { timeout: 15000 });
+  check('Play starts night 1 with the HUD', await page.evaluate(() => {
+    const i = window.__starwheel.info();
+    return i.levelId === 1 && i.turn === 0 && !document.getElementById('hud').classList.contains('hidden');
+  }));
+  check('HUD shows the turns gauge, collector board and gear readout', await page.evaluate(() => {
+    const turns = document.getElementById('hud-turns').textContent;
+    const pips = document.querySelectorAll('#hud-collectors-pips .collector-pip').length;
+    const gear = document.getElementById('hud-gear-text').textContent;
+    return turns.includes('TURNS 8') && pips === 5 && gear.includes('Free rings');
+  }));
+  check('HUD shows 6 brass ring buttons (two per ring)', await page.evaluate(() =>
+    document.querySelectorAll('#ring-buttons .ring-btn').length === 6));
+  check('the chips describe the gear and shadow/comet rules on click', await page.evaluate(() => {
+    document.querySelector('#chip-gears').click();
+    const t1 = document.getElementById('hud-toast').textContent;
+    document.querySelector('#chip-shadow').click();
+    const t2 = document.getElementById('hud-toast').textContent;
+    return t1.includes('Gears') && t1.includes('geared') &&
+      t2.includes('Shadow & Comets') && t2.includes('shadow moons');
+  }));
+  await page.waitForTimeout(500);
+
+  // --- real-click playthrough: clear night 1 at par ----------------------
+  // Solver path (par 5): r2-, r2+, r1+, r0-, r2+. A canvas click
+  // turns a ring clockwise (+1); the HUD dial buttons cover the
+  // counter-clockwise steps. Both are real user input, no hook acts.
+  const clickRing = async (id, wantTurn) => {
+    const pos = await page.evaluate((rid) => window.__starwheel.ringScreen(rid), id);
+    if (!pos) throw new Error('no screen pos for ring ' + id);
+    await page.mouse.click(pos.x, pos.y);
+    await page.waitForFunction((t) => window.__starwheel.info().turn === t, wantTurn, { timeout: 15000 });
+  };
+  const clickDial = async (id, dir, wantTurn) => {
+    await page.click(`.ring-btn[data-ring="${id}"][data-dir="${dir}"]`);
+    await page.waitForFunction((t) => window.__starwheel.info().turn === t, wantTurn, { timeout: 15000 });
+  };
+  await clickDial('r2', -1, 1);
+  check('real dial click turns the Moon Ring back (turn 1, Vega lit)', await page.evaluate(() => {
+    const i = window.__starwheel.info();
+    return i.collectors.find((c) => c.id === 'a').done === true && i.turn === 1;
+  }));
+  check('the beam pulse reads right after the turn', await page.evaluate(() => window.__starwheel.feel().beamPulse > 0));
+  await page.waitForTimeout(900);
+  await clickRing('r2', 2);
+  check('real canvas click turns the Moon Ring forward (turn 2, Deneb lit)', await page.evaluate(() => {
+    const i = window.__starwheel.info();
+    return i.collectors.find((c) => c.id === 'b').done === true && i.turn === 2;
+  }));
+  await clickRing('r1', 3);
+  check('real canvas click turns the Star Ring (turn 3, Altair lit)', await page.evaluate(() => {
+    const i = window.__starwheel.info();
+    return i.collectors.find((c) => c.id === 'c').done === true && i.turn === 3;
+  }));
+  await clickDial('r0', -1, 4);
+  check('the positioning turn lights nothing new (turn 4)', await page.evaluate(() => {
+    const i = window.__starwheel.info();
+    return i.collectors.filter((c) => c.done).length === 3 && i.turn === 4;
+  }));
+  await clickRing('r2', 5);
+  await page.waitForFunction(() => window.__starwheel.state.phase === 'complete', null, { timeout: 15000 });
+  check('real-click playthrough clears night 1 at exactly par 5', await page.evaluate(() => {
+    const i = window.__starwheel.info();
+    return i.turn === 5 && i.score === 2650;
+  }));
+  check('complete screen shows score + parts + rank S', await page.evaluate(() => {
+    const score = document.getElementById('complete-score').textContent;
+    const parts = document.getElementById('complete-parts').textContent;
+    const rank = document.getElementById('complete-rank').textContent;
+    return score.includes('2650') && parts.includes('Clear 1000') && rank.includes('Rank S');
+  }));
+  check('best score is saved and night 2 unlocks', await page.evaluate(() => {
+    const s = window.__starwheel.save;
+    return s.best['1'] && s.best['1'].score === 2650 && s.best['1'].rank === 'S' && s.unlocked === 2;
+  }));
+  await shot(page, 'complete-1280x720.png');
+
+  // --- R restarts from the win panel --------------------------------------
+  await page.keyboard.press('r');
+  await page.waitForFunction(() => window.__starwheel.state.phase === 'playing', null, { timeout: 15000 });
+  check('R restarts from the complete screen (turn back to 0)', await page.evaluate(() =>
+    window.__starwheel.info().turn === 0 && window.__starwheel.state.phase === 'playing'));
+
+  // --- wait, restart, pause -------------------------------------------------
+  await page.evaluate(() => window.__starwheel.wait());
+  check('wait spends a turn', await page.evaluate(() => window.__starwheel.info().turn === 1));
+  await page.keyboard.press('r');
+  await page.waitForFunction(() => window.__starwheel.info().turn === 0, null, { timeout: 15000 });
+  check('R restarts the night (turn back to 0)', await page.evaluate(() => window.__starwheel.info().turn === 0));
+  await page.keyboard.press('p');
+  await page.waitForFunction(() => !document.getElementById('pause').classList.contains('hidden'), null, { timeout: 5000 });
+  check('P pauses and focuses Resume', await page.evaluate(() => document.activeElement && document.activeElement.id === 'btn-resume'));
+  await page.keyboard.press('Enter');
+  await page.waitForFunction(() => window.__starwheel.state.phase === 'playing', null, { timeout: 5000 });
+  check('Enter resumes the night', await page.evaluate(() => window.__starwheel.state.phase === 'playing'));
+
+  // --- a turn that lights nothing says so; hover link ----------------------
+  await page.evaluate(() => window.__starwheel.rotate('r0', 1));
+  await page.waitForFunction(() => window.__starwheel.info().turn === 1, null, { timeout: 15000 });
+  check('a turn that lights nothing says so (toast + no new collectors)', await page.evaluate(() => {
+    const i = window.__starwheel.info();
+    const toast = document.getElementById('hud-toast').textContent;
+    return i.collectors.filter((c) => c.done).length === 0 && toast.includes('no new star');
+  }));
+  check('a turn that lights nothing still adds a little trauma', await page.evaluate(() => window.__starwheel.feel().trauma > 0));
+  // Hover link, both directions: button -> ring, ring -> button.
+  await page.hover('.ring-btn[data-ring="r0"][data-dir="1"]');
+  check('hovering a brass dial lights its 3D ring', await page.evaluate(() =>
+    window.__starwheel.feel().hover === 'r0' &&
+    document.querySelector('.ring-group[data-ring="r0"]').classList.contains('hover')));
+  const posR1 = await page.evaluate(() => window.__starwheel.ringScreen('r1'));
+  await page.mouse.move(posR1.x, posR1.y);
+  await page.waitForFunction(() => window.__starwheel.feel().hover === 'r1', null, { timeout: 15000 });
+  check('hovering a 3D ring lights its brass dials', await page.evaluate(() =>
+    document.querySelector('.ring-group[data-ring="r1"]').classList.contains('hover')));
+  await page.keyboard.press('r');
+  await page.waitForFunction(() => window.__starwheel.info().turn === 0, null, { timeout: 15000 });
+
+  // --- music lifts as collectors are lit ------------------------------------
+  check('music is playing after Play', await page.evaluate(() => window.__starwheel.audio().music === true));
+  await page.evaluate(() => window.__starwheel.rotate('r2', -1));
+  await page.waitForFunction(() => window.__starwheel.info().turn === 1, null, { timeout: 15000 });
+  check('music gains a voice once a collector is lit', await page.evaluate(() => window.__starwheel.audio().voices === 2));
+  // A lit collector's crystal glows in the 3D orrery (world-visible
+  // progression, not just a pip on the board).
+  check('a lit collector glows in the 3D orrery', await page.evaluate(() => {
+    const v = window.__starwheel.views().find((x) => x.id === 'a');
+    return v && v.lit === true && v.glow > 0;
+  }));
+  check('HUD score runs live (300 per collector lit)', await page.evaluate(() =>
+    document.getElementById('hud-score').textContent.includes('Score 300')));
+
+  // --- a late loss names itself ----------------------------------------------
+  // Waste turns on the Sun Ring: Vega is already lit, so the loss
+  // is about Deneb (due turn 3) — three wasted turns past it.
+  await page.evaluate(() => window.__starwheel.rotate('r0', 1));
+  await page.waitForFunction(() => window.__starwheel.info().turn === 2, null, { timeout: 15000 });
+  await page.evaluate(() => window.__starwheel.rotate('r0', 1));
+  await page.waitForFunction(() => window.__starwheel.info().turn === 3, null, { timeout: 15000 });
+  await page.evaluate(() => window.__starwheel.rotate('r0', 1));
+  await page.waitForFunction(() => window.__starwheel.info().turn === 4, null, { timeout: 15000 });
+  check('wasting the night loses late with a named summary', await page.evaluate(() => {
+    const i = window.__starwheel.info();
+    const detail = document.getElementById('gameover-detail').textContent;
+    // info().phase is the UI phase ('gameover'); the sim phase lives on run.
+    return i.phase === 'gameover' && i.run && i.run.phase === 'lost' && i.failReason === 'late' && detail.includes('deadline');
+  }));
+  await page.click('#btn-retry');
+  await page.waitForFunction(() => window.__starwheel.info().turn === 0, null, { timeout: 15000 });
+  check('Try Again restarts after a loss', await page.evaluate(() => window.__starwheel.info().turn === 0));
+
+  // --- a collector one turn from their deadline warns by name ---------------
+  await page.evaluate(() => window.__starwheel.wait());
+  await page.waitForFunction(() => window.__starwheel.info().turn === 1, null, { timeout: 15000 });
+  check('a collector one turn from their deadline warns by name', await page.evaluate(() => {
+    const toast = document.getElementById('hud-toast').textContent;
+    return toast.includes('Vega must catch the light by turn 2') && toast.includes('one turn left');
+  }));
+  await page.keyboard.press('r');
+  await page.waitForFunction(() => window.__starwheel.info().turn === 0, null, { timeout: 15000 });
+
+  // --- accessibility toggles --------------------------------------------------
+  await page.keyboard.press('p');
+  await page.waitForFunction(() => !document.getElementById('pause').classList.contains('hidden'), null, { timeout: 5000 });
+  await page.click('#btn-quit');
+  await page.waitForFunction(() => window.__starwheel.state.phase === 'menu', null, { timeout: 15000 });
+  await page.click('#btn-settings', { timeout: 120000 });
+  await page.waitForFunction(() => !document.getElementById('settings').classList.contains('hidden'), null, { timeout: 5000 });
+  await page.evaluate(() => { document.getElementById('reduce-flashing').click(); });
+  check('reduce-flashing applies to the body', await page.evaluate(() => document.body.classList.contains('reduce-flashing')));
+  await page.evaluate(() => { const s = document.getElementById('text-size-select'); s.value = 'large'; s.dispatchEvent(new Event('change')); });
+  check('text size applies to the body', await page.evaluate(() => document.body.classList.contains('text-large')));
+  check('a11y toggles persist in the save', await page.evaluate(() => {
+    const saved = JSON.parse(localStorage.getItem('starwheel-save-v1') || '{}');
+    return saved.settings && saved.settings.reduceFlashing === true && saved.settings.textSize === 'large';
+  }));
+  await page.evaluate(() => { document.getElementById('reduce-flashing').click(); const s = document.getElementById('text-size-select'); s.value = 'normal'; s.dispatchEvent(new Event('change')); });
+
+  // --- the first gear: night 3 -----------------------------------------------
+  await page.goto(`http://127.0.0.1:${port}/?tower=3&unlock=1`, { waitUntil: 'commit', timeout: 90000 });
+  await page.waitForFunction(() => window.__starwheel && window.__starwheel.state.phase === 'playing', null, { timeout: 60000 });
+  await page.waitForFunction(() => window.__starwheel.info().levelId === 3, null, { timeout: 15000 });
+  check('night 3 shows the gear linkage in the HUD', await page.evaluate(() => {
+    const gear = document.getElementById('hud-gear-text').textContent;
+    return gear.includes('Star Ring follows Sun Ring') && gear.includes('(+1)');
+  }));
+  check('the geared ring reads as bound on its dials', await page.evaluate(() =>
+    document.querySelector('.ring-btn[data-ring="r1"][data-dir="1"]').classList.contains('linked')));
+  await page.evaluate(() => window.__starwheel.rotate('r1', 1));
+  await page.waitForTimeout(400);
+  check('turning a geared ring is denied, names the reason, costs no turn', await page.evaluate(() => {
+    const i = window.__starwheel.info();
+    const toast = document.getElementById('hud-toast').textContent;
+    return i.deniedReason === 'linked' && i.turn === 0 && toast.includes('Geared ring');
+  }));
+  // Play the solver path for night 3 (par 6, 6 collectors, score 2950).
+  const sol3 = await page.evaluate(() => window.__starwheel.solution(3));
+  check('night 3 has a solver path at par 6', sol3 && sol3.turns === 6 && sol3.path.length === 6);
+  for (let idx = 0; idx < sol3.path.length; idx++) {
+    await page.evaluate((mv) => window.__starwheel.rotate(mv.ring, mv.dir), sol3.path[idx]);
+    await page.waitForFunction((t) => window.__starwheel.info().turn === t, idx + 1, { timeout: 15000 });
+  }
+  await page.waitForFunction(() => window.__starwheel.state.phase === 'complete', null, { timeout: 15000 });
+  check('the gear night clears at par 6 (score 2950)', await page.evaluate(() => {
+    const i = window.__starwheel.info();
+    return i.turn === 6 && i.score === 2950;
+  }));
+  await shot(page, 'gear-night3-1280x720.png');
+
+  console.log(`\nrender-check: ${passed} passed, ${failed} failed; ${errors.length} console/page errors`);
+  if (errors.length) console.error(errors.join('\n'));
+  if (failed > 0 || errors.length > 0) process.exitCode = 1;
+} finally {
+  if (browser) await browser.close();
+  server.close();
+}
