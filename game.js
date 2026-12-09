@@ -1,4 +1,4 @@
-// Starwheel v0.1.0 — a 3D orrery-alignment puzzle (Three.js).
+// Starwheel v0.2.0 — a 3D orrery-alignment puzzle (Three.js).
 //
 // An astronomer's observatory on a mountain peak at night.
 // Concentric brass rings carry star-lenses around a central
@@ -1084,7 +1084,9 @@ function startLevelById(id, opts = {}) {
   showScreen(null);
   $('hud').classList.remove('hidden');
   $('hud-hint').textContent = level.hint;
-  updateHud();
+  // Suppressed first paint: a fresh night must not open with a
+  // warning — the 1s HUD tick fires them once play is underway.
+  updateHud(true);
   if (!opts.silent) SFX.click();
   startMusic();
   return true;
@@ -1230,6 +1232,9 @@ function checkRunEnd() {
       (run.level.id < LEVELS.length ? ` Night ${run.level.id + 1} is unlocked.` : ' That was the last night.');
     $('complete-rank').textContent = `Rank ${rank}${isBest ? ' — a new best!' : ` · best ${best.score} (Rank ${best.rank})`}`;
     $('btn-next').textContent = run.level.id < LEVELS.length ? 'Next Night' : 'Main Menu';
+    // On the last night the primary button already says Main Menu —
+    // hide the duplicate Main Menu button below it.
+    $('btn-menu-complete').style.display = run.level.id < LEVELS.length ? '' : 'none';
     hideToast();
     showScreen('complete');
   } else {
@@ -1333,8 +1338,12 @@ function updateHud(suppressWarnings = false) {
     // once per collector per night, never an oracle (it names the
     // collector and their deadline, not the ring to turn).
     // Suppressed on the update right after a turn, so the turn's
-    // own toast is readable first.
-    if (!suppressWarnings && !done && due === 1 && run.phase === 'playing' && !state.warnedDeadlines.has(c.id)) {
+    // own toast is readable first. And never before the first
+    // turn: a "one turn left" warning at turn 0 of a fresh night
+    // is stale by definition (M1 live finding — a warning from
+    // the previous run's state read as if it belonged to the new
+    // one; the turn-0 paint of a deadline-1 collector fired it).
+    if (!suppressWarnings && run.turn >= 1 && !done && due === 1 && run.phase === 'playing' && !state.warnedDeadlines.has(c.id)) {
       state.warnedDeadlines.add(c.id);
       toast(`${c.name} must catch the light by turn ${c.deadline} — one turn left!`);
       const cv = collectorViews.find((v) => v.collector.id === c.id);
@@ -1345,8 +1354,8 @@ function updateHud(suppressWarnings = false) {
     }
   }
   // Night end: one turn left in the budget (same suppression as
-  // the deadline warnings).
-  if (!suppressWarnings && run.phase === 'playing' && left === 1 && !state.warnedLastTurn) {
+  // the deadline warnings, and never before the first turn).
+  if (!suppressWarnings && run.turn >= 1 && run.phase === 'playing' && left === 1 && !state.warnedLastTurn) {
     state.warnedLastTurn = true;
     toast('One turn left — the night ends after the next turn.');
   }

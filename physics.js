@@ -1,4 +1,4 @@
-// Starwheel v0.1.0 — pure simulation core (no DOM, no Three.js, no Canvas).
+// Starwheel v0.2.0 — pure simulation core (no DOM, no Three.js, no Canvas).
 //
 // A 3D orrery-alignment puzzle: an astronomer's observatory on a
 // mountain peak at night. The ONE mechanic: rotate a ring — one
@@ -40,11 +40,11 @@
 //   - Named denials cost no turn: rotating a follower ring
 //     ('linked'), rotating an unknown ring or acting after the
 //     run ends ('none').
-//   - CELESTIAL WINDOWS (M4 — defined + unit-tested, not in M1
-//     levels): a comet scheduled for turn t lights its collector
-//     at the end of that turn, whether or not the player acted
-//     for it. Waiting for a comet is a real decision: the light
-//     is free, the turn is not.
+//   - CELESTIAL WINDOWS (defined + unit-tested at M1; first
+//     planted in M2 levels: a comet scheduled for turn t lights
+//     its collector at the end of that turn, whether or not the
+//     player acted for it. Waiting for a comet is a real decision:
+//     the light is free, the turn is not.
 //   - Turn resolution, in order: WIN (all collectors lit) beats
 //     LATE (a deadline passed unlit) beats BUDGET (turns
 //     exhausted). A collector must be lit by an action completed
@@ -68,7 +68,7 @@
 // fails and reading the orrery is the skill. The gate outranks
 // the sketch (Carillon M1 lesson, Harborlight M1 lesson).
 
-export const VERSION = '0.1.0';
+export const VERSION = '0.2.0';
 
 export const SLOTS = 8; // spokes around the orrery, 0..7 (0 = north)
 
@@ -83,7 +83,8 @@ export const SLOTS = 8; // spokes around the orrery, 0..7 (0 = north)
 // moons: [{ ring: <ring index>, spoke }] — a shadow moon just outside
 //   that ring on that spoke; beams crossing the gap there are stopped.
 // comets: [{ turn, collector }] — at the end of that turn the comet
-//   lights the named collector. (M4; none in M1 levels.)
+//   lights the named collector. (M2 plants the first comets:
+//   N8 and N12; M4 makes them load-bearing across the late game.)
 // budget = par + 3. par is solver-certified (see solve()).
 
 export const LEVELS = [
@@ -175,6 +176,295 @@ export const LEVELS = [
     moons: [],
     comets: [],
     budget: 9, par: 6,
+  },
+  {
+    id: 4,
+    name: 'The Long Arc',
+    hint: 'Six stars, one long arc — the light must walk the whole dome before the night ends.',
+    rings: [
+      { id: 'r0', name: 'Sun Ring', lenses: [1, 2, 6, 7], prisms: {}, link: null },
+      { id: 'r1', name: 'Star Ring', lenses: [1, 2, 4, 6], prisms: {}, link: null },
+      { id: 'r2', name: 'Moon Ring', lenses: [1, 5, 6], prisms: {}, link: null },
+    ],
+    // Solver path (par 7): r0- (Thuban AND Altair together),
+    // r1+ (Lesath), r0+ (positioning), r0+ (positioning), r2+
+    // (Saiph), r1+ (positioning), r2+ (Alnair AND Alpheratz
+    // together). The long arc: the light walks the whole dome,
+    // and the two double-lights are the reward for reading the
+    // far spokes. Deadlines sit one turn past each star's light
+    // turn — the order is forced, the route is not.
+    collectors: [
+      { id: 'a', name: 'Altair', spoke: 6, deadline: 2 },
+      { id: 'b', name: 'Alnair', spoke: 0, deadline: 8 },
+      { id: 'c', name: 'Lesath', spoke: 5, deadline: 3 },
+      { id: 'd', name: 'Saiph', spoke: 2, deadline: 6 },
+      { id: 'e', name: 'Alpheratz', spoke: 3, deadline: 8 },
+      { id: 'f', name: 'Thuban', spoke: 1, deadline: 2 },
+    ],
+    moons: [],
+    comets: [],
+    budget: 10, par: 7,
+  },
+  {
+    id: 5,
+    name: 'Seven Lanterns',
+    hint: 'Seven lanterns on the dome, each due in its turn — read the order, then walk it.',
+    rings: [
+      { id: 'r0', name: 'Sun Ring', lenses: [2, 4, 6, 7], prisms: {}, link: null },
+      { id: 'r1', name: 'Star Ring', lenses: [1, 3, 4, 6], prisms: {}, link: null },
+      { id: 'r2', name: 'Moon Ring', lenses: [2, 3, 4, 6], prisms: {}, link: null },
+    ],
+    // Solver path (par 8): r0+ (Canopus), r0+ (Zosma AND
+    // Suhail together), r1- (positioning), r2- (positioning),
+    // r2- (Fomalhaut), r0+ (Atria), r1- (Dubhe), r2- (Alioth).
+    // Seven lanterns, one per turn at best — the middle of the
+    // night is two quiet positioning turns, and the last star
+    // (Alioth, far spoke 7) is due on the final turn.
+    collectors: [
+      { id: 'a', name: 'Canopus', spoke: 3, deadline: 2 },
+      { id: 'b', name: 'Dubhe', spoke: 1, deadline: 8 },
+      { id: 'c', name: 'Alioth', spoke: 7, deadline: 9 },
+      { id: 'd', name: 'Atria', spoke: 2, deadline: 7 },
+      { id: 'e', name: 'Suhail', spoke: 6, deadline: 3 },
+      { id: 'f', name: 'Zosma', spoke: 4, deadline: 3 },
+      { id: 'g', name: 'Fomalhaut', spoke: 0, deadline: 6 },
+    ],
+    moons: [],
+    comets: [],
+    budget: 11, par: 8,
+  },
+  {
+    id: 6,
+    name: 'The Shadow Moon',
+    hint: 'A shadow moon swallows the direct beam — bend the light around it with the prism.',
+    rings: [
+      { id: 'r0', name: 'Sun Ring', lenses: [2, 6, 7], prisms: {}, link: null },
+      { id: 'r1', name: 'Star Ring', lenses: [0, 1, 5], prisms: {}, link: null },
+      { id: 'r2', name: 'Moon Ring', lenses: [1, 4, 7], prisms: { 0: 1 }, link: null },
+    ],
+    // Solver path (par 9): r0- (Deneb), r0- (positioning),
+    // r2+ (Caph), r0- (positioning), r1- (positioning), r2-
+    // (Kochab), r1- (positioning), r2- (Arcturus AND Alnair
+    // together), r0- (Mirzam). The shadow moon sits just outside
+    // the Star Ring on spoke 0 and swallows the direct beam to
+    // Alnair — the only way past it is the prism on the Moon
+    // Ring (slot 0, +1), which bends the spoke-7 beam onto spoke
+    // 0 at the last ring. The shadow-blind solver plans straight
+    // through the moon and its replay dies there: the moon is
+    // load-bearing. First moon + first prism of the sprint.
+    collectors: [
+      { id: 'a', name: 'Caph', spoke: 5, deadline: 4 },
+      { id: 'b', name: 'Alnair', spoke: 0, deadline: 9 },
+      { id: 'c', name: 'Deneb', spoke: 1, deadline: 2 },
+      { id: 'd', name: 'Kochab', spoke: 4, deadline: 7 },
+      { id: 'e', name: 'Arcturus', spoke: 3, deadline: 9 },
+      { id: 'f', name: 'Mirzam', spoke: 6, deadline: 10 },
+    ],
+    moons: [{ ring: 1, spoke: 0 }],
+    comets: [],
+    budget: 12, par: 9,
+  },
+  {
+    id: 7,
+    name: 'Counterweight',
+    hint: 'The Star Ring turns against the Sun Ring — every turn moves two rings in opposite directions.',
+    rings: [
+      { id: 'r0', name: 'Sun Ring', lenses: [0, 3, 4, 5], prisms: {}, link: null },
+      { id: 'r1', name: 'Star Ring', lenses: [3, 6, 7], prisms: {}, link: { driver: 'r0', ratio: -1 } },
+      { id: 'r2', name: 'Moon Ring', lenses: [1, 5, 6, 7], prisms: {}, link: null },
+    ],
+    // Solver path (par 10): r0+ (Saiph), r0+ (positioning),
+    // r0+ (positioning), r2+ (Hadar), r2+ (Regulus), r0+
+    // (Bellatrix), r0+ (Kochab), r2+ (Shaula), r0+ (positioning),
+    // r0+ (Mirfak). The counterweight: the Star Ring is geared
+    // to the Sun Ring at ratio -1, so every Sun Ring turn drags
+    // the Star Ring backwards — the pair walks the light in
+    // opposite directions, and the linkage-blind solver (rings
+    // turning independently) finds NO solution inside the
+    // deadlines: the drag is load-bearing, as in Night 3.
+    collectors: [
+      { id: 'a', name: 'Hadar', spoke: 0, deadline: 4 },
+      { id: 'b', name: 'Shaula', spoke: 2, deadline: 8 },
+      { id: 'c', name: 'Saiph', spoke: 5, deadline: 1 },
+      { id: 'd', name: 'Bellatrix', spoke: 7, deadline: 6 },
+      { id: 'e', name: 'Mirfak', spoke: 4, deadline: 10 },
+      { id: 'f', name: 'Kochab', spoke: 1, deadline: 7 },
+      { id: 'g', name: 'Regulus', spoke: 3, deadline: 5 },
+    ],
+    moons: [],
+    comets: [],
+    budget: 13, par: 10,
+  },
+  {
+    id: 8,
+    name: "The Comet's Gift",
+    hint: 'A comet crosses the sky mid-night and lights one star for free — the light is free, the turn is not.',
+    rings: [
+      { id: 'r0', name: 'Sun Ring', lenses: [1, 6, 7], prisms: {}, link: null },
+      { id: 'r1', name: 'Star Ring', lenses: [1, 5], prisms: {}, link: null },
+      { id: 'r2', name: 'Moon Ring', lenses: [4, 5, 7], prisms: {}, link: null },
+    ],
+    // Solver path (par 11): r0- (Dubhe), r0+ (positioning),
+    // r2+ (positioning), r2+ (Schedar), r1+ (Achernar), r0+
+    // (positioning), r2+ (Pollux), r1+ (Gienah), r0+ (positioning),
+    // r2+ (Zosma), r1+ (Alioth). The comet's gift: a comet crosses
+    // at turn 5 and lights Gienah for free — the beam would not
+    // reach it until turn 8, so waiting for the comet is a real
+    // alternative to rotating for it (the wait costs a positioning
+    // turn, so the par stands at 11 either way). The comet is a
+    // SEED at M2: it fires and lights its star, and M4 will make
+    // the choice load-bearing.
+    collectors: [
+      { id: 'a', name: 'Schedar', spoke: 1, deadline: 5 },
+      { id: 'b', name: 'Dubhe', spoke: 5, deadline: 2 },
+      { id: 'c', name: 'Zosma', spoke: 3, deadline: 11 },
+      { id: 'd', name: 'Gienah', spoke: 7, deadline: 9 },
+      { id: 'e', name: 'Pollux', spoke: 2, deadline: 8 },
+      { id: 'f', name: 'Achernar', spoke: 6, deadline: 6 },
+      { id: 'g', name: 'Alioth', spoke: 0, deadline: 12 },
+    ],
+    moons: [],
+    comets: [{ turn: 5, collector: 'd' }],
+    budget: 14, par: 11,
+  },
+  {
+    id: 9,
+    name: 'Twin Gears',
+    hint: 'The Moon Ring hangs off the Star Ring and turns against it — two rings, one driver, every turn a negotiation.',
+    rings: [
+      { id: 'r0', name: 'Sun Ring', lenses: [1, 3, 6], prisms: {}, link: null },
+      { id: 'r1', name: 'Star Ring', lenses: [0, 6, 7], prisms: {}, link: null },
+      { id: 'r2', name: 'Moon Ring', lenses: [2, 3, 6], prisms: {}, link: { driver: 'r1', ratio: -1 } },
+    ],
+    // Solver path (par 12): r1+ (Pollux), r1- (Capella), r0+
+    // (positioning), r1- (Schedar), r0+ (positioning), r1-
+    // (Tureis), r0- (Antares), r1- (positioning), r1- (Altair),
+    // r0+ (positioning), r1- (Aldebaran), r1- (Castor). The twin
+    // gears: the Moon Ring is geared to the Star Ring at ratio -1,
+    // so turning the Star Ring drags the Moon Ring backwards — the
+    // driver does the walking and the follower answers in reverse.
+    // The linkage-blind solver (rings turning independently) finds
+    // NO solution inside the deadlines: the drag is load-bearing,
+    // as in Nights 3 and 7.
+    collectors: [
+      { id: 'a', name: 'Schedar', spoke: 7, deadline: 4 },
+      { id: 'b', name: 'Aldebaran', spoke: 3, deadline: 11 },
+      { id: 'c', name: 'Castor', spoke: 0, deadline: 12 },
+      { id: 'd', name: 'Pollux', spoke: 1, deadline: 1 },
+      { id: 'e', name: 'Antares', spoke: 4, deadline: 7 },
+      { id: 'f', name: 'Tureis', spoke: 5, deadline: 6 },
+      { id: 'g', name: 'Altair', spoke: 2, deadline: 9 },
+      { id: 'h', name: 'Capella', spoke: 6, deadline: 2 },
+    ],
+    moons: [],
+    comets: [],
+    budget: 15, par: 12,
+  },
+  {
+    id: 10,
+    name: 'Eclipse Road',
+    hint: 'A shadow moon guards the road — every beam must bend around it, and the deadlines do not wait.',
+    rings: [
+      { id: 'r0', name: 'Sun Ring', lenses: [1, 5], prisms: {}, link: null },
+      { id: 'r1', name: 'Star Ring', lenses: [1, 3], prisms: {}, link: null },
+      { id: 'r2', name: 'Moon Ring', lenses: [1, 4, 7], prisms: { 0: 1 }, link: null },
+    ],
+    // Solver path (par 13): r2+ (Ankaa), r2- (Bellatrix), r0-
+    // (positioning), r1+ (Capella), r0- (positioning), r1+
+    // (positioning), r2- (Furud), r1+ (positioning), r1+ (Saiph),
+    // r2- (Alioth), r0+ (positioning), r0+ (Spica), r2- (Rigel).
+    // The eclipse road: a shadow moon sits just outside the Star
+    // Ring on spoke 0 and swallows the direct beam to Saiph — the
+    // only way past it is the prism on the Moon Ring (slot 0, +1),
+    // which bends the spoke-7 beam onto spoke 0 at the last ring.
+    // The shadow-blind solver plans straight through the moon and
+    // its replay dies there: the moon is load-bearing, as in
+    // Night 6. Sparse lenses make the road long: eight stars,
+    // thirteen turns, no slack anywhere.
+    collectors: [
+      { id: 'a', name: 'Furud', spoke: 3, deadline: 7 },
+      { id: 'b', name: 'Bellatrix', spoke: 1, deadline: 2 },
+      { id: 'c', name: 'Capella', spoke: 4, deadline: 4 },
+      { id: 'd', name: 'Ankaa', spoke: 2, deadline: 1 },
+      { id: 'e', name: 'Alioth', spoke: 7, deadline: 10 },
+      { id: 'f', name: 'Saiph', spoke: 0, deadline: 9 },
+      { id: 'g', name: 'Spica', spoke: 5, deadline: 12 },
+      { id: 'h', name: 'Rigel', spoke: 6, deadline: 13 },
+    ],
+    moons: [{ ring: 1, spoke: 0 }],
+    comets: [],
+    budget: 16, par: 13,
+  },
+  {
+    id: 11,
+    name: 'The Double Turn',
+    hint: 'The Star Ring turns twice for every Sun Ring step — the gearing is a lever, and levers cut both ways.',
+    rings: [
+      { id: 'r0', name: 'Sun Ring', lenses: [4, 5, 7], prisms: { 1: 1 }, link: null },
+      { id: 'r1', name: 'Star Ring', lenses: [0, 5, 6], prisms: {}, link: { driver: 'r0', ratio: 2 } },
+      { id: 'r2', name: 'Moon Ring', lenses: [4, 5], prisms: {}, link: null },
+    ],
+    // Solver path (par 14): r2+ (Alsephina), r0- (Mintaka),
+    // r2- (Tureis), r2- (Alnair), r0- (positioning), r0-
+    // (positioning), r2- (Capella), r2- (positioning), r2-
+    // (positioning), r2- (Betelgeuse), r0- (Mirfak), r0-
+    // (positioning), r0- (positioning), r2+ (Atria). The double
+    // turn: the Star Ring is geared to the Sun Ring at ratio +2,
+    // so every Sun Ring step swings the Star Ring two steps — a
+    // lever that cuts both ways, and the Star Ring can only ever
+    // sit on even spokes. The linkage-blind solver (rings turning
+    // independently) finds NO solution inside the deadlines: the
+    // drag is load-bearing. A lone prism on the Sun Ring bends the
+    // odd spoke the gearing cannot reach.
+    collectors: [
+      { id: 'a', name: 'Alsephina', spoke: 5, deadline: 1 },
+      { id: 'b', name: 'Alnair', spoke: 3, deadline: 4 },
+      { id: 'c', name: 'Betelgeuse', spoke: 7, deadline: 10 },
+      { id: 'd', name: 'Mintaka', spoke: 6, deadline: 2 },
+      { id: 'e', name: 'Mirfak', spoke: 0, deadline: 11 },
+      { id: 'f', name: 'Atria', spoke: 1, deadline: 14 },
+      { id: 'g', name: 'Capella', spoke: 2, deadline: 7 },
+      { id: 'h', name: 'Tureis', spoke: 4, deadline: 3 },
+    ],
+    moons: [],
+    comets: [],
+    budget: 17, par: 14,
+  },
+  {
+    id: 12,
+    name: 'The Grand Orrery',
+    hint: 'Every star on the dome, the gear engaged, moons on the road and a comet overhead — the whole orrery, one night.',
+    rings: [
+      { id: 'r0', name: 'Sun Ring', lenses: [0, 6, 7], prisms: {}, link: null },
+      { id: 'r1', name: 'Star Ring', lenses: [0, 1, 3, 4], prisms: {}, link: { driver: 'r0', ratio: 1 } },
+      { id: 'r2', name: 'Moon Ring', lenses: [1, 2, 6], prisms: { 5: 1 }, link: null },
+    ],
+    // Solver path (par 15): r0+ (Lesath), r0+ (Bellatrix),
+    // r2- (positioning), r2- (positioning), r2- (Schedar), r0+
+    // (positioning), r0+ (Shaula), r2+ (positioning), r0+ (Sirius),
+    // r2+ (positioning), r0+ (Aludra), r2+ (positioning), r0+
+    // (Miaplacidus), r2+ (positioning), r2+ (Merak). The grand
+    // orrery: the Star Ring is geared to the Sun Ring (+1), two
+    // shadow moons guard spokes 0 and 3, and the prism on the Moon
+    // Ring bends the beam around them — Merak on spoke 0 can only
+    // be lit through the prism. A comet crosses at turn 5 and
+    // lights Miaplacidus for free (the beam would not reach it
+    // until turn 14): a SEED at M2, load-bearing at M4. The
+    // linkage-blind solver finds NO solution inside the deadlines,
+    // and the shadow-blind plan dies at the moons.
+    collectors: [
+      { id: 'a', name: 'Schedar', spoke: 3, deadline: 5 },
+      { id: 'b', name: 'Merak', spoke: 0, deadline: 15 },
+      { id: 'c', name: 'Sirius', spoke: 5, deadline: 10 },
+      { id: 'd', name: 'Shaula', spoke: 4, deadline: 8 },
+      { id: 'e', name: 'Bellatrix', spoke: 2, deadline: 2 },
+      { id: 'f', name: 'Miaplacidus', spoke: 7, deadline: 14 },
+      { id: 'g', name: 'Aludra', spoke: 6, deadline: 12 },
+      { id: 'h', name: 'Lesath', spoke: 1, deadline: 1 },
+    ],
+    moons: [{ ring: 1, spoke: 0 }, { ring: 1, spoke: 3 }],
+    comets: [{ turn: 5, collector: 'f' }],
+    budget: 18, par: 15,
   },
 ];
 
@@ -495,12 +785,31 @@ function bfsSolve(level, startOffsets, startLit, baseTurn, opts = {}) {
   const keyOf = (offsets, lit, turn) =>
     offsets.join(',') + '|' + lit + (hasComets ? '|' + turn : '');
   const startKey = keyOf(startOffsets, startLit, baseTurn);
-  const queue = [{ offsets: startOffsets.slice(), lit: startLit, path: [] }];
+  // Parent-pointer queue: each entry holds its depth (path length)
+  // and the queue index of its parent plus the action that got
+  // here, so the path is rebuilt only once at the win — copying
+  // the whole path per state made comet levels (turn in the key,
+  // ~10^5 states) crawl. Same BFS order, same results.
+  const queue = [{ offsets: startOffsets.slice(), lit: startLit, depth: 0, prev: -1, action: null }];
   const seen = new Set([startKey]);
-  while (queue.length > 0) {
-    const state = queue.shift();
-    const turn = baseTurn + state.path.length;
-    if (state.lit === allLit) return { turns: turn, path: state.path };
+  // Index-based queue head: Array.shift() is O(n) per pop and the
+  // comet levels explore ~10^5 states, so a head index keeps the
+  // solver fast (same BFS order, same results).
+  let head = 0;
+  while (head < queue.length) {
+    const stateIndex = head;
+    const state = queue[head++];
+    const turn = baseTurn + state.depth;
+    if (state.lit === allLit) {
+      const path = [];
+      let idx = stateIndex;
+      while (queue[idx].action) {
+        path.push(queue[idx].action);
+        idx = queue[idx].prev;
+      }
+      path.reverse();
+      return { turns: turn, path };
+    }
     if (turn >= level.budget) continue;
     const rotatable = opts.ignoreLinks
       ? level.rings.map((r) => r.id)
@@ -550,7 +859,9 @@ function bfsSolve(level, startOffsets, startLit, baseTurn, opts = {}) {
       queue.push({
         offsets: nextOffsets,
         lit: newLit,
-        path: [...state.path, action],
+        depth: state.depth + 1,
+        prev: stateIndex,
+        action,
       });
     }
   }
