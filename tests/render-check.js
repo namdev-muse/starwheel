@@ -1,10 +1,39 @@
-// Starwheel v0.1.0 — headless browser render check.
+// Starwheel v0.2.0 — headless browser render check.
 // Serves the game dir over local HTTP, loads it in a headless
-// browser, and asserts the M1 build by hook and by eye:
+// browser, and asserts the M2 build by hook and by eye:
 //   - the menu renders over a LIVE demo (the demo orrery replays
 //     the solver route behind the panels), with the version
 //     readable, no engine text, one clear primary Play action,
-//     3 nights
+//     12 nights
+//   - Play starts night 1 with the HUD (turns gauge, collector
+//     board, gear readout, 6 brass ring buttons, GEARS / SHADOW &
+//     COMETS chips); a real canvas click on a ring turns it and
+//     the beam reads on screen within a second
+//   - a real-click playthrough (canvas clicks on the rings + HUD
+//     dial buttons, no hook acts) clears night 1 at exactly par
+//     in the real browser; the complete screen shows score +
+//     parts + rank S; the best score is saved; night 2 unlocks
+//   - named denied cues: turning a geared ring names its reason
+//     (Tide lesson), never silence; the chips describe the gear
+//     and shadow/comet rules on click
+//   - wait spends a turn; restart (R) resets; pause focuses
+//     Resume; Enter resumes
+//   - a late loss (wasted turns past a deadline) fires the
+//     game-over screen with a named summary
+//   - music starts after Play and gains voices as collectors are
+//     lit; the feedback audit: turn / lit / denied / late / clear
+//     / fail each fire their bundle
+//   - M1 feel & juice: a turn that lights nothing says so (pop +
+//     toast + soft falling tone); the HUD score runs live (300
+//     per collector lit); hovering a brass button lights its 3D
+//     ring and hovering a ring lights its buttons; a collector
+//     one turn from their deadline warns once, by name
+//   - M2: 12 nights in the select; the late nights play through
+//     the hook at par (night 12, the grand orrery, at par 15);
+//     the shadow-moon night shows its moon/prism readout; the
+//     comet night's comet fires and lights its star when waited
+//     for; no warning toast survives a restart (M1 live finding —
+//     warnings need turn >= 1)
 //   - Play starts night 1 with the HUD (turns gauge, collector
 //     board, gear readout, 6 brass ring buttons, GEARS / SHADOW &
 //     COMETS chips); a real canvas click on a ring turns it and
@@ -234,11 +263,11 @@ try {
   check('menu shows the version, no engine text', await page.evaluate(() => {
     const v = document.querySelector('#menu-version').textContent;
     const body = document.body.innerText;
-    return v.includes('v0.1.0') && !body.includes('Three.js') && !body.includes('0.160.0');
+    return v.includes('v0.2.0') && !body.includes('Three.js') && !body.includes('0.160.0');
   }));
-  check('menu lists 3 nights in the night select', await page.evaluate(() => {
+  check('menu lists 12 nights in the night select', await page.evaluate(() => {
     document.querySelector('#btn-levels').click();
-    return document.querySelectorAll('#level-grid .track-card').length === 3;
+    return document.querySelectorAll('#level-grid .track-card').length === 12;
   }));
   await page.click('#btn-levels-back');
   check('the menu demo is playing the solver route behind the panels', await page.evaluate(() => {
@@ -457,6 +486,86 @@ try {
     return i.turn === 6 && i.score === 2950;
   }));
   await shot(page, 'gear-night3-1280x720.png');
+
+  // --- M2 regression: no stale warning after a restart --------------
+  // Night 3's Arcturus is due turn 1 — before the fix, the fresh
+  // night's first HUD paint fired its "one turn left" warning at
+  // turn 0. Restart and wait past the 1s HUD tick: the toast must
+  // stay empty until play is underway.
+  await page.keyboard.press('r');
+  await page.waitForFunction(() => window.__starwheel.info().turn === 0, null, { timeout: 15000 });
+  await page.waitForTimeout(1600);
+  check('no warning toast at turn 0 after a restart (M1 live finding)', await page.evaluate(() => {
+    const el = document.getElementById('hud-toast');
+    return el.classList.contains('hidden') && el.textContent === '';
+  }));
+
+  // --- M2: the shadow-moon night shows its readout ------------------
+  await page.goto(`http://127.0.0.1:${port}/?tower=6&unlock=1`, { waitUntil: 'commit', timeout: 90000 });
+  await page.waitForFunction(() => window.__starwheel && window.__starwheel.state.phase === 'playing', null, { timeout: 60000 });
+  await page.waitForFunction(() => window.__starwheel.info().levelId === 6, null, { timeout: 15000 });
+  check('night 6 shows its shadow moon and prism in the HUD', await page.evaluate(() => {
+    const shadow = document.getElementById('hud-shadow-text').textContent;
+    return shadow.includes('1 shadow moon') && shadow.includes('1 prism');
+  }));
+  const sol6 = await page.evaluate(() => window.__starwheel.solution(6));
+  check('night 6 has a solver path at par 9', sol6 && sol6.turns === 9 && sol6.path.length === 9);
+  for (let idx = 0; idx < sol6.path.length; idx++) {
+    await page.evaluate((mv) => window.__starwheel.rotate(mv.ring, mv.dir), sol6.path[idx]);
+    await page.waitForFunction((t) => window.__starwheel.info().turn === t, idx + 1, { timeout: 15000 });
+  }
+  await page.waitForFunction(() => window.__starwheel.state.phase === 'complete', null, { timeout: 15000 });
+  check('the shadow-moon night clears at par 9', await page.evaluate(() => {
+    const i = window.__starwheel.info();
+    return i.turn === 9 && i.score === 1000 + 300 * 6 + 50 * (12 - 9);
+  }));
+  await shot(page, 'shadow-night6-1280x720.png');
+
+  // --- M2: the comet night's comet fires when waited for ------------
+  // Night 8's comet crosses at turn 5 and lights Gienah. Play the
+  // solver path to turn 4, wait once, and the comet must light
+  // Gienah while the night is still playing.
+  await page.goto(`http://127.0.0.1:${port}/?tower=8&unlock=1`, { waitUntil: 'commit', timeout: 90000 });
+  await page.waitForFunction(() => window.__starwheel && window.__starwheel.state.phase === 'playing', null, { timeout: 60000 });
+  await page.waitForFunction(() => window.__starwheel.info().levelId === 8, null, { timeout: 15000 });
+  const sol8 = await page.evaluate(() => window.__starwheel.solution(8));
+  check('night 8 has a solver path at par 11', sol8 && sol8.turns === 11 && sol8.path.length === 11);
+  for (let idx = 0; idx < 4; idx++) {
+    await page.evaluate((mv) => window.__starwheel.rotate(mv.ring, mv.dir), sol8.path[idx]);
+    await page.waitForFunction((t) => window.__starwheel.info().turn === t, idx + 1, { timeout: 15000 });
+  }
+  await page.evaluate(() => window.__starwheel.wait());
+  await page.waitForFunction(() => window.__starwheel.info().turn === 5, null, { timeout: 15000 });
+  check('the comet lights Gienah at turn 5 (wait-variant, night still playing)', await page.evaluate(() => {
+    const i = window.__starwheel.info();
+    const gienah = i.collectors.find((c) => c.id === 'd');
+    return gienah.done === true && i.run && i.run.phase === 'playing' &&
+      i.run.lastEvent.comets.includes('d');
+  }));
+
+  // --- M2: the grand orrery clears at par 15 -------------------------
+  await page.goto(`http://127.0.0.1:${port}/?tower=12&unlock=1`, { waitUntil: 'commit', timeout: 90000 });
+  await page.waitForFunction(() => window.__starwheel && window.__starwheel.state.phase === 'playing', null, { timeout: 60000 });
+  await page.waitForFunction(() => window.__starwheel.info().levelId === 12, null, { timeout: 15000 });
+  check('night 12 shows gear + moons + prism + comet in the HUD', await page.evaluate(() => {
+    const gear = document.getElementById('hud-gear-text').textContent;
+    const shadow = document.getElementById('hud-shadow-text').textContent;
+    return gear.includes('Star Ring follows Sun Ring') && shadow.includes('2 shadow moons') && shadow.includes('1 prism');
+  }));
+  const sol12 = await page.evaluate(() => window.__starwheel.solution(12));
+  check('night 12 has a solver path at par 15', sol12 && sol12.turns === 15 && sol12.path.length === 15);
+  for (let idx = 0; idx < sol12.path.length; idx++) {
+    const mv = sol12.path[idx];
+    if (mv.type === 'wait') await page.evaluate(() => window.__starwheel.wait());
+    else await page.evaluate((m) => window.__starwheel.rotate(m.ring, m.dir), mv);
+    await page.waitForFunction((t) => window.__starwheel.info().turn === t, idx + 1, { timeout: 15000 });
+  }
+  await page.waitForFunction(() => window.__starwheel.state.phase === 'complete', null, { timeout: 15000 });
+  check('the grand orrery clears at par 15 (score 1000 + 2400 + 150)', await page.evaluate(() => {
+    const i = window.__starwheel.info();
+    return i.turn === 15 && i.score === 1000 + 300 * 8 + 50 * (18 - 15);
+  }));
+  await shot(page, 'grand-night12-1280x720.png');
 
   console.log(`\nrender-check: ${passed} passed, ${failed} failed; ${errors.length} console/page errors`);
   if (errors.length) console.error(errors.join('\n'));

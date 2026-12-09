@@ -1,4 +1,4 @@
-// Starwheel v0.1.0 — tail check: the short deep-link / a11y /
+// Starwheel v0.2.0 — tail check: the short deep-link / a11y /
 // portrait / HUD-overflow tail of render-check.js, split out so
 // it runs on its own. (The full render-check's long swiftshader
 // session is slow, so the tail proves in isolation what it
@@ -208,7 +208,7 @@ try {
   await shot(tower2, 'tower2-1280x720.png');
   await tower2.close();
   const unlock = await fresh(`http://127.0.0.1:${port}/?unlock=1`);
-  check('deep link ?unlock=1 unlocks all 3 nights', await unlock.evaluate(() => window.__starwheel.save.unlocked === 3));
+  check('deep link ?unlock=1 unlocks all 12 nights', await unlock.evaluate(() => window.__starwheel.save.unlocked === 12));
   await unlock.evaluate(() => window.__starwheel.startLevel(3));
   check('night 3 shows 6 collectors and the gear linkage', await unlock.evaluate(() => {
     const pips = document.querySelectorAll('#hud-collectors-pips .collector-pip').length;

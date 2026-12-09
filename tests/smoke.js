@@ -1,4 +1,4 @@
-// Starwheel v0.1.0 — smoke tests for the pure sim (physics.js).
+// Starwheel v0.2.0 — smoke tests for the pure sim (physics.js).
 // Run: node tests/smoke.js
 import {
   VERSION, SLOTS, LEVELS, levelById, createRun, startRun, act, solve,
@@ -15,8 +15,8 @@ function check(name, cond, extra) {
 }
 
 console.log('smoke: Starwheel ' + VERSION);
-check('version is 0.1.0', VERSION === '0.1.0', VERSION);
-check('3 levels defined', LEVELS.length === 3);
+check('version is 0.2.0', VERSION === '0.2.0', VERSION);
+check('12 levels defined', LEVELS.length === 12);
 check('eight spokes around the orrery', SLOTS === 8);
 
 // --- level data sanity + solver pars ----------------------------------------
@@ -51,11 +51,34 @@ for (const level of LEVELS) {
       `score=${replay.score}`);
   }
 }
-check('solver pars are non-decreasing (5, 5, 6 — the tutorial pair shares par 5)',
-  pars.length === 3 && pars.every((p, i) => i === 0 || p >= pars[i - 1]), pars.join(','));
-check('solver pars are the recorded pars 5,5,6',
-  pars.join(',') === '5,5,6', pars.join(','));
-
+check('solver pars are non-decreasing (5, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15 — the tutorial pair shares par 5, then strictly increasing from N3)',
+  pars.length === 12 && pars.every((p, i) => i === 0 || p >= pars[i - 1]), pars.join(','));
+check('solver pars are strictly increasing from N3 on (6 < 7 < … < 15)',
+  pars.slice(2).every((p, i, a) => i === 0 || p > a[i - 1]), pars.join(','));
+check('solver pars are the recorded pars 5,5,6,7,8,9,10,11,12,13,14,15',
+  pars.join(',') === '5,5,6,7,8,9,10,11,12,13,14,15', pars.join(','));
+check('every level has 5–8 collectors', LEVELS.every((l) => l.collectors.length >= 5 && l.collectors.length <= 8),
+  LEVELS.map((l) => `${l.id}:${l.collectors.length}`).join(' '));
+check('collector spokes are distinct within each level',
+  LEVELS.every((l) => new Set(l.collectors.map((c) => c.spoke)).size === l.collectors.length));
+check('collector deadlines sit at or past their solver-path light turn (tight, never impossible)',
+  LEVELS.every((l) => {
+    // Deadlines were set from the no-comet solver path (the comet
+    // is an alternative route, not the schedule the deadlines
+    // were tuned against) — so replay through a comet-free run,
+    // or the comet would fire mid-replay and move the light turns.
+    const sol = solve({ ...l, comets: [] });
+    if (!sol) return false;
+    const run = createRun({ ...l, comets: [] });
+    const lightTurn = {};
+    for (const a of sol.path) {
+      act(run, a);
+      for (const id of (run.lastEvent.newly || []).concat(run.lastEvent.comets || [])) {
+        if (lightTurn[id] === undefined) lightTurn[id] = run.turn;
+      }
+    }
+    return l.collectors.every((c) => lightTurn[c.id] !== undefined && c.deadline >= lightTurn[c.id] && c.deadline <= lightTurn[c.id] + 1);
+  }));
 // --- beam tracing: the lamp shines where the lenses line up ------------------
 {
   const l1 = levelById(1);
@@ -282,16 +305,71 @@ check('solver pars are the recorded pars 5,5,6',
     return r.phase === 'lost';
   })());
   check('linkage: the linkage-blind solver still clears the unlinked levels',
-    [1, 2].every((id) => {
+    [1, 2, 4, 5, 6, 8, 10].every((id) => {
       const s = solve(levelById(id), { ignoreLinks: true });
       return s !== null && s.turns === levelById(id).par;
     }));
-  check('linkage: no other level has geared rings',
-    LEVELS.filter((l) => countLinks(l) > 0).map((l) => l.id).join(',') === '3',
+  check('linkage: the geared levels are exactly 3, 7, 9, 11, 12',
+    LEVELS.filter((l) => countLinks(l) > 0).map((l) => l.id).join(',') === '3,7,9,11,12',
     LEVELS.filter((l) => countLinks(l) > 0).map((l) => l.id).join(','));
+  check('linkage: the drag is load-bearing on every geared level (blind solver finds nothing)',
+    [3, 7, 9, 11, 12].every((id) => solve(levelById(id), { ignoreLinks: true }) === null),
+    [3, 7, 9, 11, 12].map((id) => `${id}:${JSON.stringify(solve(levelById(id), { ignoreLinks: true }))}`).join(' '));
+  check('linkage: the gear profiles are distinct (N3 +1, N7 -1, N9 Star-drives-Moon -1, N11 +2, N12 +1)',
+    levelById(7).rings[1].link.ratio === -1 &&
+    levelById(9).rings[2].link.driver === 'r1' && levelById(9).rings[2].link.ratio === -1 &&
+    levelById(11).rings[1].link.ratio === 2 &&
+    levelById(12).rings[1].link.ratio === 1);
 }
 
-// --- shadow moons + prisms (M4 — defined + unit-tested, NOT in M1 levels) -----
+// --- M2 level systems: moons, prisms and comets are planted now ---------------
+// M2 plants the seeds M4 will make load-bearing: moons on N6/N10/N12,
+// prisms on N6/N10/N11/N12, comets on N8/N12. The synthetic levels
+// below still prove each rule in isolation; the per-level bot gates
+// in bot.js prove the seeds bite (shadow-blind replay fails, the
+// comet fires in real play).
+{
+  check('systems: the moon levels are exactly 6, 10, 12 (2 moons on N12)',
+    LEVELS.filter((l) => countMoons(l) > 0).map((l) => l.id).join(',') === '6,10,12' &&
+    countMoons(levelById(12)) === 2,
+    LEVELS.map((l) => `${l.id}:${countMoons(l)}`).join(' '));
+  check('systems: the prism levels are exactly 6, 10, 11, 12',
+    LEVELS.filter((l) => countPrisms(l) > 0).map((l) => l.id).join(',') === '6,10,11,12',
+    LEVELS.map((l) => `${l.id}:${countPrisms(l)}`).join(' '));
+  check('systems: the comet levels are exactly 8 and 12, both at turn 5',
+    LEVELS.filter((l) => l.comets.length > 0).map((l) => l.id).join(',') === '8,12' &&
+    LEVELS.filter((l) => l.comets.length > 0).every((l) => l.comets[0].turn === 5),
+    LEVELS.map((l) => `${l.id}:${JSON.stringify(l.comets)}`).join(' '));
+  check('systems: every moon level has a prism to bend around it',
+    LEVELS.filter((l) => countMoons(l) > 0).every((l) => countPrisms(l) > 0));
+  check('systems: the shadow-blind replay fails on every moon level (the moon is load-bearing)',
+    [6, 10, 12].every((id) => {
+      const level = levelById(id);
+      const blind = solve(level, { ignoreMoons: true });
+      if (!blind) return false;
+      const r = startRun(id);
+      for (const a of blind.path) act(r, a);
+      while (r.phase === 'playing') act(r, { type: 'wait' });
+      return r.phase === 'lost';
+    }));
+  check('systems: the comet fires in real play on both comet levels (wait-variant lights its star)',
+    [8, 12].every((id) => {
+      const level = levelById(id);
+      const comet = level.comets[0];
+      const sol = solve({ ...level, comets: [] });
+      if (!sol) return false;
+      const run = startRun(id);
+      // The comet's own collector must be lit by the comet, not
+      // by a beam: play the no-comet solver path up to the comet
+      // turn, then wait once.
+      for (let i = 0; i < comet.turn - 1; i++) act(run, sol.path[i]);
+      if (run.phase !== 'playing') return false;
+      act(run, { type: 'wait' });
+      return run.lastEvent.comets.includes(comet.collector) && run.lit.has(comet.collector) && run.phase === 'playing';
+    }));
+}
+
+// --- shadow moons + prisms (M1 — defined + unit-tested, planted at M2) --------
 {
   // A moon sits just outside the middle ring on spoke 2: the
   // direct beam to Vega is swallowed. A prism on the outer ring
@@ -334,12 +412,12 @@ check('solver pars are the recorded pars 5,5,6',
     JSON.stringify(solve(plain, { ignoreMoons: true })));
   check('shadow: the real solver needs the prism route (par 1)',
     solve(level) !== null && solve(level).turns === 1, JSON.stringify(solve(level)));
-  check('shadow: no M1 level has moons or prisms',
-    LEVELS.every((l) => countMoons(l) === 0 && countPrisms(l) === 0),
+  check('shadow: the M2 moon/prism levels are the only ones with them (N6/N10/N11/N12)',
+    LEVELS.filter((l) => countMoons(l) > 0 || countPrisms(l) > 0).map((l) => l.id).join(',') === '6,10,11,12',
     LEVELS.map((l) => `${l.id}:${countMoons(l)}/${countPrisms(l)}`).join(' '));
 }
 
-// --- comets (M4 — defined + unit-tested, NOT in M1 levels) ---------------------
+// --- comets (M1 — defined + unit-tested, planted at M2) ------------------------
 {
   // A comet is scheduled for turn 2: it lights Polaris whether or
   // not the player turns a ring for it. Waiting for the comet is a
@@ -375,8 +453,8 @@ check('solver pars are the recorded pars 5,5,6',
     // beam: the winning turn's event names the comet.
     return r.phase === 'won' && r.lastEvent.comets.includes('b');
   })());
-  check('comet: no M1 level has comets',
-    LEVELS.every((l) => l.comets.length === 0),
+  check('comet: the M2 comet levels are exactly N8 and N12',
+    LEVELS.filter((l) => l.comets.length > 0).map((l) => l.id).join(',') === '8,12',
     LEVELS.map((l) => `${l.id}:${l.comets.length}`).join(' '));
 }
 

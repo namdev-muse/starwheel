@@ -1,7 +1,7 @@
-// Starwheel v0.1.0 — bot harness (anti-slop gates).
+// Starwheel v0.2.0 — bot harness (anti-slop gates).
 // Run: node tests/bot.js
 //
-// Gates:
+// Gates (M2 — 12 nights, pars 5,5,6,7,8,9,10,11,12,13,14,15):
 //  - Decision bot (exact BFS search, replayed through act())
 //    clears every level within budget, in exactly par turns.
 //  - No-input bot (wait every turn) loses every level.
@@ -117,11 +117,12 @@ for (const level of LEVELS) {
   }
   check(`L${level.id}: random-act bot wins 0/500 across 5 seed bases`, totalWins === 0, `wins=${totalWins}`);
 
-  // Linkage-blind: the solver with gear linkage disabled. Level 3
-  // is geared — the drag is load-bearing, so the blind solver
-  // finds no solution at all. Levels 1 and 2 are unlinked and
-  // still clear at par.
-  const LINKED_LEVELS = new Set([3]);
+  // Linkage-blind: the solver with gear linkage disabled. The
+  // geared levels (3, 7, 9, 11, 12) are built so the drag is
+  // load-bearing — the blind solver finds no solution at all
+  // inside their tight deadlines. The unlinked levels still clear
+  // at par.
+  const LINKED_LEVELS = new Set([3, 7, 9, 11, 12]);
   const blind = solve(level, { ignoreLinks: true });
   if (LINKED_LEVELS.has(level.id)) {
     check(`L${level.id}: linkage-blind bot fails (the gear drag is load-bearing)`,
@@ -131,13 +132,31 @@ for (const level of LEVELS) {
       blind !== null && blind.turns === level.par, blind ? `linkage-blind=${blind.turns}` : 'null');
   }
 
-  // Shadow-blind: the solver with moons disabled. No M1 level has
-  // a moon, so the blind solver still clears every level at par.
-  // (M4 moon levels must fail it — the smoke test proves the moon
-  // rule on a synthetic level.)
+  // Shadow-blind: the solver with moons disabled. On a moon level
+  // the blind plan goes straight through the moon — replaying it
+  // through the real sim must lose (the moon is load-bearing, as
+  // the M4 depth gate will require). On a moonless level the blind
+  // solver still clears at par.
+  const MOON_LEVELS = new Set([6, 10, 12]);
   const sBlind = solve(level, { ignoreMoons: true });
-  check(`L${level.id}: shadow-blind bot clears the moonless level`,
-    sBlind !== null && sBlind.turns === level.par, sBlind ? `shadow-blind=${sBlind.turns}` : 'null');
+  if (MOON_LEVELS.has(level.id)) {
+    check(`L${level.id}: shadow-blind bot fails (its plan dies at the moon)`, (() => {
+      if (!sBlind) return false;
+      const r = startRun(level.id);
+      for (const a of sBlind.path) act(r, a);
+      while (r.phase === 'playing') act(r, { type: 'wait' });
+      return r.phase === 'lost';
+    })(), sBlind ? `shadow-blind=${sBlind.turns}` : 'no shadow-blind solution');
+  } else {
+    check(`L${level.id}: shadow-blind bot clears the moonless level`,
+      sBlind !== null && sBlind.turns === level.par, sBlind ? `shadow-blind=${sBlind.turns}` : 'null');
+  }
+
+  // Comet levels (8, 12): the comet is a seed at M2 — it fires
+  // and lights its star when the player waits for it, but the
+  // optimal route does not need it. The no-input bot below already
+  // proves waiting alone never wins; the smoke suite proves the
+  // seed fires in real play.
 }
 
 if (failed > 0) { console.error(`bot: ${failed} failure(s)`); process.exit(1); }
