@@ -97,13 +97,13 @@ body.reduce-flashing .comet-flash { display: none; }
   background: linear-gradient(90deg, var(--brass-dark), var(--brass-bright));
   transition: width 300ms ease;
 }
-.hud-collectors, .hud-gear, .hud-shadow {
+.hud-collectors, .hud-gear, .hud-shadow, .hud-comet {
   display: inline-flex; align-items: center; gap: 6px;
   font-size: 12px; color: var(--silver-dim);
 }
-.hud-shadow { white-space: nowrap; }
+.hud-shadow, .hud-comet { white-space: nowrap; }
 #hud-collectors-pips { display: inline-flex; flex-wrap: wrap; gap: 6px; align-items: center; }
-.hud-collectors-label, .hud-gear-label, .hud-shadow-label {
+.hud-collectors-label, .hud-gear-label, .hud-shadow-label, .hud-comet-label {
   font-family: var(--serif); letter-spacing: 0.12em; color: var(--brass-bright); font-size: 11px;
 }
 .collector-pip {
@@ -124,7 +124,10 @@ body.reduce-flashing .comet-flash { display: none; }
 }
 .collector-pip.done .star { color: var(--teal-bright); }
 .collector-pip.late { border-color: var(--rose); }
-#hud-gear-text, #hud-shadow-text { font-family: var(--serif); font-size: 14px; color: var(--teal-soft); white-space: nowrap; }
+#hud-gear-text, #hud-shadow-text, #hud-comet-text { font-family: var(--serif); font-size: 14px; color: var(--teal-soft); white-space: nowrap; }
+/* A comet collector's pip carries the comet mark — the star the
+   comet will light, so the board reads the whole night at a glance. */
+.collector-pip .comet-mark { color: var(--teal-bright); font-weight: bold; }
 /* The ring dials: a pair per ring (⟲ ⟳) under its name plate. */
 .ring-buttons { display: inline-flex; gap: 10px; flex-wrap: wrap; max-width: 46vw; }
 .ring-group {

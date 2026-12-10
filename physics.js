@@ -1,4 +1,4 @@
-// Starwheel v0.3.2 — pure simulation core (no DOM, no Three.js, no Canvas).
+// Starwheel v0.4.0 — pure simulation core (no DOM, no Three.js, no Canvas).
 //
 // A 3D orrery-alignment puzzle: an astronomer's observatory on a
 // mountain peak at night. The ONE mechanic: rotate a ring — one
@@ -68,7 +68,7 @@
 // fails and reading the orrery is the skill. The gate outranks
 // the sketch (Carillon M1 lesson, Harborlight M1 lesson).
 
-export const VERSION = '0.3.2';
+export const VERSION = '0.4.0';
 
 export const SLOTS = 8; // spokes around the orrery, 0..7 (0 = north)
 
@@ -83,8 +83,12 @@ export const SLOTS = 8; // spokes around the orrery, 0..7 (0 = north)
 // moons: [{ ring: <ring index>, spoke }] — a shadow moon just outside
 //   that ring on that spoke; beams crossing the gap there are stopped.
 // comets: [{ turn, collector }] — at the end of that turn the comet
-//   lights the named collector. (M2 plants the first comets:
-//   N8 and N12; M4 makes them load-bearing across the late game.)
+//   lights the named collector. (M4: the comet is load-bearing on
+//   N8 and N12 — its collector stands on a moon-blocked spoke no
+//   beam can ever reach, so a solver that ignores comets finds no
+//   solution at all. The comet decides the order: its star is lit
+//   for free at its turn, and the other deadlines are budgeted
+//   around it.)
 // budget = par + 3. par is solver-certified (see solve()).
 
 export const LEVELS = [
@@ -298,22 +302,25 @@ export const LEVELS = [
   {
     id: 8,
     name: "The Comet's Gift",
-    hint: 'A comet crosses the sky mid-night and lights one star for free — the light is free, the turn is not.',
+    hint: 'Gienah stands behind a shadow moon — no beam can ever reach it. Only the comet at turn 5 lights it for free. Plan the other stars around that gift.',
     rings: [
       { id: 'r0', name: 'Sun Ring', lenses: [1, 6, 7], prisms: {}, link: null },
       { id: 'r1', name: 'Star Ring', lenses: [1, 5], prisms: {}, link: null },
       { id: 'r2', name: 'Moon Ring', lenses: [4, 5, 7], prisms: {}, link: null },
     ],
     // Solver path (par 11): r0- (Dubhe), r0+ (positioning),
-    // r2+ (positioning), r2+ (Schedar), r1+ (Achernar), r0+
-    // (positioning), r2+ (Pollux), r1+ (Gienah), r0+ (positioning),
-    // r2+ (Zosma), r1+ (Alioth). The comet's gift: a comet crosses
-    // at turn 5 and lights Gienah for free — the beam would not
-    // reach it until turn 8, so waiting for the comet is a real
-    // alternative to rotating for it (the wait costs a positioning
-    // turn, so the par stands at 11 either way). The comet is a
-    // SEED at M2: it fires and lights its star, and M4 will make
-    // the choice load-bearing.
+    // r2+ (positioning), r2+ (Schedar), r1+ (Achernar AND
+    // Gienah — the comet lights Gienah at turn 5), r0+
+    // (positioning), r2+ (Pollux), r0+ (positioning), r1+
+    // (positioning), r2+ (Zosma), r1+ (Alioth). The comet's gift,
+    // LOAD-BEARING at M4: a shadow moon sits just outside the
+    // Moon Ring on spoke 7, and no beam can ever reach Gienah
+    // past it — proven by exhaustive search over all 512 offset
+    // states. The only road to that star is the comet at turn 5,
+    // which lights it for free. A solver that ignores comets
+    // finds NO solution here: the comet decides the order, and
+    // the other deadlines are budgeted around it. (M2 seed, M4
+    // load-bearing.)
     collectors: [
       { id: 'a', name: 'Schedar', spoke: 1, deadline: 5 },
       { id: 'b', name: 'Dubhe', spoke: 5, deadline: 2 },
@@ -323,7 +330,7 @@ export const LEVELS = [
       { id: 'f', name: 'Achernar', spoke: 6, deadline: 6 },
       { id: 'g', name: 'Alioth', spoke: 0, deadline: 12 },
     ],
-    moons: [],
+    moons: [{ ring: 2, spoke: 7 }],
     comets: [{ turn: 5, collector: 'd' }],
     budget: 14, par: 11,
   },
@@ -433,25 +440,29 @@ export const LEVELS = [
   {
     id: 12,
     name: 'The Grand Orrery',
-    hint: 'Every star on the dome, the gear engaged, moons on the road and a comet overhead — the whole orrery, one night.',
+    hint: 'Every star on the dome — the gear engaged, moons on the road, and Miaplacidus behind a moon no beam can reach. Only the comet at turn 5 lights it.',
     rings: [
       { id: 'r0', name: 'Sun Ring', lenses: [0, 6, 7], prisms: {}, link: null },
       { id: 'r1', name: 'Star Ring', lenses: [0, 1, 3, 4], prisms: {}, link: { driver: 'r0', ratio: 1 } },
       { id: 'r2', name: 'Moon Ring', lenses: [1, 2, 6], prisms: { 5: 1 }, link: null },
     ],
     // Solver path (par 15): r0+ (Lesath), r0+ (Bellatrix),
-    // r2- (positioning), r2- (positioning), r2- (Schedar), r0+
-    // (positioning), r0+ (Shaula), r2+ (positioning), r0+ (Sirius),
-    // r2+ (positioning), r0+ (Aludra), r2+ (positioning), r0+
-    // (Miaplacidus), r2+ (positioning), r2+ (Merak). The grand
-    // orrery: the Star Ring is geared to the Sun Ring (+1), two
+    // r2- (positioning), r2- (positioning), r2- (Schedar AND
+    // Miaplacidus — the comet lights Miaplacidus at turn 5),
+    // r0+ (positioning), r0+ (positioning), r2+ (Shaula), r0+
+    // (positioning), r2+ (Sirius), r0+ (positioning), r2+
+    // (Aludra), r0+ (positioning), r2+ (positioning), r2+
+    // (Merak, through the prism around the spoke-0 moon). The
+    // grand orrery: the Star Ring is geared to the Sun Ring (+1), two
     // shadow moons guard spokes 0 and 3, and the prism on the Moon
     // Ring bends the beam around them — Merak on spoke 0 can only
-    // be lit through the prism. A comet crosses at turn 5 and
-    // lights Miaplacidus for free (the beam would not reach it
-    // until turn 14): a SEED at M2, load-bearing at M4. The
-    // linkage-blind solver finds NO solution inside the deadlines,
-    // and the shadow-blind plan dies at the moons.
+    // be lit through the prism. A third moon sits just outside the
+    // Moon Ring on spoke 7, and no beam can ever reach
+    // Miaplacidus past it: the comet at turn 5 is its only road.
+    // A comet-blind solver finds NO solution here — the comet is
+    // LOAD-BEARING at M4 (M2 seed). The linkage-blind solver
+    // finds NO solution inside the deadlines, and the
+    // shadow-blind plan dies at the moons.
     collectors: [
       { id: 'a', name: 'Schedar', spoke: 3, deadline: 5 },
       { id: 'b', name: 'Merak', spoke: 0, deadline: 15 },
@@ -462,7 +473,7 @@ export const LEVELS = [
       { id: 'g', name: 'Aludra', spoke: 6, deadline: 12 },
       { id: 'h', name: 'Lesath', spoke: 1, deadline: 1 },
     ],
-    moons: [{ ring: 1, spoke: 0 }, { ring: 1, spoke: 3 }],
+    moons: [{ ring: 1, spoke: 0 }, { ring: 1, spoke: 3 }, { ring: 2, spoke: 7 }],
     comets: [{ turn: 5, collector: 'f' }],
     budget: 18, par: 15,
   },
@@ -770,20 +781,28 @@ export function rankFor(run) {
 // is small (8^rings x 2^collectors) and BFS explores it whole.
 // Deadline and budget prune dead branches (late beats budget,
 // as in resolveTurn).
-// opts: { ignoreLinks, ignoreMoons } for the linkage-blind and
-// shadow-blind bots. With ignoreLinks every ring is rotatable
-// directly and no follower is dragged; with ignoreMoons the moons
-// do not block. Wait actions are only ever useful when the level
-// has comets (waiting for one to arrive), so the solver considers
-// them only then — and the visited key gains the turn, because a
-// comet's firing is a function of the turn.
+// opts: { ignoreLinks, ignoreMoons, ignoreComets } for the
+// linkage-blind, shadow-blind and comet-blind bots. With
+// ignoreLinks every ring is rotatable directly and no follower is
+// dragged; with ignoreMoons the moons do not block; with
+// ignoreComets no comet ever lights a collector (and waits are
+// never considered, since a wait only ever serves a comet). Wait
+// actions are only ever useful when the level has comets (waiting
+// for one to arrive), so the solver considers them only then —
+// and the visited key gains the turn, because a comet's firing
+// is a function of the turn.
 function bfsSolve(level, startOffsets, startLit, baseTurn, opts = {}) {
   const collectors = level.collectors;
   const allLit = (1 << collectors.length) - 1;
   const cIndex = new Map(collectors.map((c, i) => [c.id, i]));
   const hasComets = level.comets.length > 0;
+  // A comet-blind solver plans as if no comet ever arrives: no
+  // comet lights a collector, no wait is worth taking, and the
+  // turn drops out of the visited key (nothing turn-dependent
+  // remains). On a comet-load-bearing night it finds no solution.
+  const useComets = hasComets && !opts.ignoreComets;
   const keyOf = (offsets, lit, turn) =>
-    offsets.join(',') + '|' + lit + (hasComets ? '|' + turn : '');
+    offsets.join(',') + '|' + lit + (useComets ? '|' + turn : '');
   const startKey = keyOf(startOffsets, startLit, baseTurn);
   // Parent-pointer queue: each entry holds its depth (path length)
   // and the queue index of its parent plus the action that got
@@ -819,7 +838,7 @@ function bfsSolve(level, startOffsets, startLit, baseTurn, opts = {}) {
       actions.push({ type: 'rotate', ring: ringId, dir: 1 });
       actions.push({ type: 'rotate', ring: ringId, dir: -1 });
     }
-    if (hasComets) actions.push({ type: 'wait' });
+    if (useComets) actions.push({ type: 'wait' });
     for (const action of actions) {
       let nextOffsets = state.offsets;
       if (action.type === 'rotate') {
@@ -842,7 +861,7 @@ function bfsSolve(level, startOffsets, startLit, baseTurn, opts = {}) {
         const { lit } = traceBeams(level, nextOffsets, { ignoreMoons: !!opts.ignoreMoons });
         for (const id of lit) newLit |= (1 << cIndex.get(id));
       }
-      if (hasComets) {
+      if (useComets) {
         for (const comet of level.comets) {
           if (comet.turn === newTurn) newLit |= (1 << cIndex.get(comet.collector));
         }

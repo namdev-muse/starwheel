@@ -1545,17 +1545,23 @@ function updateHud(suppressWarnings = false) {
   const left = level.budget - run.turn;
   $('hud-turns').textContent = `TURNS ${left}`;
   $('hud-turns-fill').style.width = `${Math.max(0, (left / level.budget) * 100)}%`;
-  // Collector board: star name + deadline per collector.
+  // Collector board: star name + deadline per collector. A
+  // collector the comet will light carries the comet mark — the
+  // board reads the whole night at a glance (M4: the comet is
+  // load-bearing, so its star must be legible as the comet's).
   const pips = $('hud-collectors-pips');
   pips.innerHTML = '';
   for (const c of level.collectors) {
     const done = run.lit.has(c.id);
     const due = c.deadline - run.turn;
+    const comet = level.comets.find((cm) => cm.collector === c.id);
     const span = document.createElement('span');
     span.className = 'collector-pip' + (done ? ' done' : due <= 1 ? ' late' : '');
     span.dataset.collector = c.id;
-    span.title = done ? `${c.name} is lit` : `${c.name} waits for light, by turn ${c.deadline}`;
-    span.innerHTML = `<span class="star">✦</span> ${c.name} <span class="due">${done ? 'lit' : 'by ' + c.deadline}</span>`;
+    span.title = done ? `${c.name} is lit`
+      : comet ? `Only the comet lights ${c.name} — it arrives at turn ${comet.turn}`
+      : `${c.name} waits for light, by turn ${c.deadline}`;
+    span.innerHTML = `<span class="star">✦</span> ${c.name} <span class="due">${done ? 'lit' : 'by ' + c.deadline}</span>${comet && !done ? ' <span class="comet-mark" title="The comet lights this star">☄</span>' : ''}`;
     if (state.pulsingPips.has(c.id)) span.classList.add('pulse');
     pips.appendChild(span);
     // M3: a warning names its collector — the moment that
@@ -1616,6 +1622,16 @@ function updateHud(suppressWarnings = false) {
   $('hud-shadow-text').textContent = moonTotal || prismTotal
     ? `${moonTotal ? `${moonTotal} shadow moon${moonTotal === 1 ? '' : 's'}` : ''}${moonTotal && prismTotal ? ' · ' : ''}${prismTotal ? `${prismTotal} prism${prismTotal === 1 ? '' : 's'}` : ''}`
     : 'No shadow moons or prisms yet';
+  // Comet board (M4): the next comet pass, its turn and its star
+  // — state, not an oracle: the comet fires whether or not the
+  // player acts for it, and the board names when, not what to do.
+  const upcoming = level.comets.find((cm, i) => !run.cometsFired.has(i) && cm.turn > run.turn);
+  if (upcoming) {
+    const target = level.collectors.find((c) => c.id === upcoming.collector);
+    $('hud-comet-text').textContent = `☄ turn ${upcoming.turn} → ${target ? target.name : '?'}`;
+  } else {
+    $('hud-comet-text').textContent = level.comets.length ? '☄ passed' : 'No comet tonight';
+  }
   // Best line on the menu.
   const best = save.best[level.id];
   $('menu-best').textContent = best ? `Night ${level.id} best: ${best.score} (Rank ${best.rank})` : '';
@@ -1696,7 +1712,7 @@ function buildLevelGrid() {
     card.disabled = locked;
     card.innerHTML =
       `<span class="t-name">Night ${level.id} — ${level.name}</span>` +
-      `<span class="t-meta">${level.collectors.length} collectors · par ${level.par} · ${countLinks(level) ? countLinks(level) + ' gear' + (countLinks(level) === 1 ? '' : 's') : 'free rings'}${countMoons(level) ? ' · ' + countMoons(level) + ' moon' + (countMoons(level) === 1 ? '' : 's') : ''}</span>` +
+      `<span class="t-meta">${level.collectors.length} collectors · par ${level.par} · ${countLinks(level) ? countLinks(level) + ' gear' + (countLinks(level) === 1 ? '' : 's') : 'free rings'}${countMoons(level) ? ' · ' + countMoons(level) + ' moon' + (countMoons(level) === 1 ? '' : 's') : ''}${level.comets.length ? ' · ☄ turn ' + level.comets[0].turn : ''}</span>` +
       `<span class="t-rank">${locked ? '🔒 locked — clear the previous night' : best ? `Best ${best.score} · Rank ${best.rank}` : 'Not yet lit'}</span>`;
     card.addEventListener('click', () => { SFX.click(); startLevelById(level.id); });
     grid.appendChild(card);
