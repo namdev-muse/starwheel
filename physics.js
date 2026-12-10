@@ -1,4 +1,4 @@
-// Starwheel v0.2.0 — pure simulation core (no DOM, no Three.js, no Canvas).
+// Starwheel v0.3.0 — pure simulation core (no DOM, no Three.js, no Canvas).
 //
 // A 3D orrery-alignment puzzle: an astronomer's observatory on a
 // mountain peak at night. The ONE mechanic: rotate a ring — one
@@ -68,7 +68,7 @@
 // fails and reading the orrery is the skill. The gate outranks
 // the sketch (Carillon M1 lesson, Harborlight M1 lesson).
 
-export const VERSION = '0.2.0';
+export const VERSION = '0.3.0';
 
 export const SLOTS = 8; // spokes around the orrery, 0..7 (0 = north)
 

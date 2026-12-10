@@ -52,6 +52,15 @@ body {
 }
 .hit-flash.on { opacity: 1; }
 body.reduce-flashing .hit-flash { display: none; }
+/* Comet flash: a teal wash across the sky when a comet fires —
+   the night itself answers, not just the crystal. */
+.comet-flash {
+  position: fixed; inset: 0; pointer-events: none; z-index: 4;
+  background: radial-gradient(ellipse at 50% 18%, rgba(94, 232, 212, 0.22), transparent 65%);
+  opacity: 0; transition: opacity 300ms ease-out;
+}
+.comet-flash.on { opacity: 1; }
+body.reduce-flashing .comet-flash { display: none; }
 
 /* ------------------------------------------------------------------ HUD */
 #hud {

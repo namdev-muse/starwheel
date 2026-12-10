@@ -1,4 +1,4 @@
-// Starwheel v0.2.0 — a 3D orrery-alignment puzzle (Three.js).
+// Starwheel v0.3.0 — a 3D orrery-alignment puzzle (Three.js).
 //
 // An astronomer's observatory on a mountain peak at night.
 // Concentric brass rings carry star-lenses around a central
@@ -76,6 +76,15 @@ const state = {
   hoverRingId: null, // ring highlighted by button hover or canvas hover
   warnedDeadlines: new Set(), // collector ids already warned at due<=1
   warnedLastTurn: false, // the one-turn-left warning fired this run
+  warningCollector: null, // collector id the current deadline toast names (M3: the toast clears when they light)
+  // Feedback audit (M3): every event counts its bundle, so the
+  // render check can assert each event actually fired its feedback
+  // instead of trusting that the code path exists.
+  feedback: { rotate: 0, lit: 0, denied: 0, miss: 0, comet: 0, prism: 0, wait: 0, restart: 0, win: 0, lose: 0 },
+  pulsingPips: new Set(), // collector ids whose HUD pip pops this paint
+  cometAnim: null, // { t, dur } while the 3D comet streak sweeps the sky
+  lampLevel: 1, // sun-lamp brightness 0..1 (dims on a loss, restored on restart)
+  lampTarget: 1,
   pointerX: -1, // last canvas pointer position (for hover raycast)
   pointerY: -1,
   pointerDirty: false,
@@ -196,6 +205,10 @@ const SFX = {
   comet() { tone(1568, 0.5, 'sine', 0.1, 784); },
   // Prism: a bright ping as the beam bends.
   prism() { tone(2093, 0.18, 'sine', 0.09, 1568); },
+  // Wait: a soft low tick — the night deepens, nothing moves.
+  wait() { tone(220, 0.25, 'sine', 0.07, 180); },
+  // Restart: a rising sweep — a fresh sky, a fresh night.
+  restart() { tone(392, 0.22, 'sine', 0.1, 587.33); },
 };
 
 // Generative music: a slow night pad plus a pentatonic arpeggio.
@@ -249,6 +262,7 @@ let moonViews = [];
 let beamPool = []; // pooled cylinders for the persistent beam lines
 let beamHeads = []; // pooled glow spheres at beam cell points
 let starPool = null; // drifting star motes
+let cometStreak = null; // the 3D comet: head + tail, sweeps the sky when a comet fires (M3)
 let greatLens = null; // the observatory's great lens — brightens as collectors light
 let sunLamp = null; // central sun-lamp mesh
 let sunLight = null;
@@ -351,8 +365,9 @@ function plaqueTexture(stateColor) {
   });
 }
 
-// Brass ring name plate: the ring's name in small serif capitals
-// on a dark brass strip, fixed to the terrace rim.
+// Brass ring name plate: the ring's name in large serif capitals
+// on a dark brass strip, fixed to the terrace rim. Big and bright
+// (M3): the old 26px plate text was unreadable at play distance.
 function namePlateTexture(text) {
   const w = 256;
   const h = 64;
@@ -360,13 +375,13 @@ function namePlateTexture(text) {
   c.width = w;
   c.height = h;
   const g = c.getContext('2d');
-  g.fillStyle = '#2a2f45';
+  g.fillStyle = '#232a44';
   g.fillRect(0, 0, w, h);
-  g.strokeStyle = '#8a6d3a';
-  g.lineWidth = 4;
+  g.strokeStyle = '#c9a227';
+  g.lineWidth = 5;
   g.strokeRect(3, 3, w - 6, h - 6);
-  g.fillStyle = '#d8c9a0';
-  g.font = 'bold 26px Georgia, serif';
+  g.fillStyle = '#f2e7c0';
+  g.font = 'bold 34px Georgia, serif';
   g.textAlign = 'center';
   g.textBaseline = 'middle';
   g.fillText(text.toUpperCase(), w / 2, h / 2 + 1);
@@ -461,6 +476,7 @@ function initThree() {
   }
 
   starPool = buildStarMotes(70);
+  cometStreak = buildCometStreak();
 
   window.addEventListener('resize', onResize);
   renderer.domElement.addEventListener('webglcontextlost', (e) => {
@@ -613,6 +629,74 @@ function buildObservatory() {
   }
 }
 
+// The comet streak: a teal head with a long fading tail, parked
+// out of sight until a comet fires — then it sweeps the sky above
+// the dome (M3: the comet needs a 3D presence, not just a pop).
+// The path skims low across the open sky band above the orrery
+// (M3 fix: the first path rode at y 5.2, z -9 — screen y ~50px,
+// behind the HUD, its start above the frame's top edge — the
+// camera looks down steeply, so the sky is a thin band and the
+// streak must fly in it, not above it).
+const COMET_PATH = {
+  from: new THREE.Vector3(-11, 2.6, -5),
+  to: new THREE.Vector3(11, 2.0, -2.5),
+  dur: 1.5,
+};
+function buildCometStreak() {
+  const group = new THREE.Group();
+  const head = new THREE.Mesh(
+    new THREE.SphereGeometry(0.26, 12, 10),
+    new THREE.MeshBasicMaterial({ color: 0xd8fff6, transparent: true, opacity: 0.95, blending: THREE.AdditiveBlending, depthWrite: false }),
+  );
+  group.add(head);
+  // Tail: a tapered cone pointing back along the path, plus a
+  // soft halo so the bloom pass catches it. The group looks along
+  // the path (+Z is the direction of travel), so the tail sits at
+  // local -Z, wide at the head, tapering away behind it.
+  const tail = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.34, 0.03, 4.2, 8, 1, true),
+    new THREE.MeshBasicMaterial({ color: 0x78dccd, transparent: true, opacity: 0.55, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide }),
+  );
+  tail.position.set(0, 0, -2.1);
+  tail.rotation.x = Math.PI / 2;
+  group.add(tail);
+  const halo = new THREE.Mesh(
+    new THREE.SphereGeometry(0.55, 12, 10),
+    new THREE.MeshBasicMaterial({ color: 0x5ee8d4, transparent: true, opacity: 0.22, blending: THREE.AdditiveBlending, depthWrite: false }),
+  );
+  group.add(halo);
+  group.visible = false;
+  scene.add(group);
+  return { group, head, tail, halo };
+}
+// Start the streak: the head rides the path, the tail trails
+// behind it, and the whole thing fades out at the end.
+function fireCometStreak() {
+  if (!cometStreak) return;
+  state.cometAnim = { t: 0, dur: COMET_PATH.dur };
+  cometStreak.group.visible = true;
+  state.feedback.comet += 1;
+}
+function updateCometStreak(dt) {
+  if (!state.cometAnim || !cometStreak) return;
+  const anim = state.cometAnim;
+  anim.t += dt;
+  const k = Math.min(1, anim.t / anim.dur);
+  const pos = new THREE.Vector3().lerpVectors(COMET_PATH.from, COMET_PATH.to, k);
+  cometStreak.group.position.copy(pos);
+  // Face along the path: the tail points back the way it came.
+  const dir = new THREE.Vector3().subVectors(COMET_PATH.to, COMET_PATH.from).normalize();
+  cometStreak.group.lookAt(pos.clone().add(dir));
+  const fade = k < 0.75 ? 1 : 1 - (k - 0.75) / 0.25;
+  cometStreak.head.material.opacity = 0.95 * fade;
+  cometStreak.tail.material.opacity = 0.55 * fade;
+  cometStreak.halo.material.opacity = 0.22 * fade;
+  if (k >= 1) {
+    state.cometAnim = null;
+    cometStreak.group.visible = false;
+  }
+}
+
 // Drifting star motes: tiny silver points that float above the
 // terrace and ride a slow current, so the night air is never still.
 function buildStarMotes(count) {
@@ -724,6 +808,17 @@ function buildLevelView(level) {
     torus.rotation.x = Math.PI / 2;
     torus.castShadow = true;
     group.add(torus);
+    // Hit band: a wide invisible annulus over the brass arc, so a
+    // tap anywhere on the ring turns it — the thin torus alone is
+    // a few pixels wide at play distance and reads as dead (M1/M2
+    // live finding). It lives in the ring group, so the raycast
+    // walk-up finds the same view as a lens tap.
+    const hitBand = new THREE.Mesh(
+      new THREE.RingGeometry(radius - 0.38, radius + 0.38, 48),
+      new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false, side: THREE.DoubleSide }),
+    );
+    hitBand.rotation.x = -Math.PI / 2;
+    group.add(hitBand);
     // Engraved tick marks around the ring: one per spoke, so a
     // rotation reads as a step, not a smear.
     for (let s = 0; s < SLOTS; s++) {
@@ -751,11 +846,11 @@ function buildLevelView(level) {
         prism.position.set(p.x, 0.05, p.z);
         prism.rotation.y = spokeAngle(slot) + (bend > 0 ? 0.6 : -0.6);
         group.add(prism);
-        prisms.push(prism);
+        prisms.push({ mesh: prism, slot, bend });
       }
     }
     boardGroup.add(group);
-    ringViews.push({ ring, group, torus, lenses, prisms, index: i });
+    ringViews.push({ ring, group, torus, lenses, prisms, index: i, turnFlash: 0 });
   });
 
   // Gear linkage: a brass gear on a post between a driver ring
@@ -791,18 +886,24 @@ function buildLevelView(level) {
     ringViews[fi].gearMark = { mesh: gear, driver: di, ratio: ring.link.ratio };
   }
 
-  // Ring name plates on the terrace rim, south side.
+  // Ring name plates on the terrace rim, south side. Raised and
+  // leaned back toward the camera (M3: the old plates sat at the
+  // viewport's bottom edge and their text was unreadable — the
+  // M1/M2 "STAR RING clipped / SUN-MOON signboards" findings).
+  // YXZ order: yaw to face outward first, then lean back.
   level.rings.forEach((ring, i) => {
     const a = (i - 1) * 0.55;
     const plate = new THREE.Mesh(
-      new THREE.PlaneGeometry(1.7, 0.42),
+      new THREE.PlaneGeometry(2.3, 0.58),
       new THREE.MeshBasicMaterial({ map: namePlateTexture(ring.name), transparent: true, side: THREE.DoubleSide }),
     );
-    plate.position.set(7.7 * Math.sin(a), 0.42, 7.7 * Math.cos(a));
+    plate.position.set(7.0 * Math.sin(a), 1.05, 7.0 * Math.cos(a));
+    plate.rotation.order = 'YXZ';
     plate.rotation.y = a;
+    plate.rotation.x = -0.35;
     boardGroup.add(plate);
-    const stand = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.42, 0.08), brassDarkMat());
-    stand.position.set(7.7 * Math.sin(a), 0.21, 7.7 * Math.cos(a));
+    const stand = new THREE.Mesh(new THREE.BoxGeometry(0.08, 1.05, 0.08), brassDarkMat());
+    stand.position.set(7.0 * Math.sin(a), 0.52, 7.0 * Math.cos(a));
     boardGroup.add(stand);
   });
 
@@ -983,6 +1084,12 @@ function flash() {
   el.classList.add('on');
   setTimeout(() => el.classList.remove('on'), 110);
 }
+function cometFlash() {
+  if (settings.reduceFlashing) return;
+  const el = $('comet-flash');
+  el.classList.add('on');
+  setTimeout(() => el.classList.remove('on'), 450);
+}
 function toast(text, ms = 4000) {
   const el = $('hud-toast');
   el.textContent = text;
@@ -1015,7 +1122,16 @@ function screenOf(world) {
   return { x: (v.x * 0.5 + 0.5) * window.innerWidth, y: (-v.y * 0.5 + 0.5) * window.innerHeight };
 }
 function feelInfo() {
-  return { trauma: state.trauma, hitStop: performance.now() < state.hitStopUntil, beamPulse: state.beamPulse, hover: state.hoverRingId, particles: particlePool.filter((p) => p.active).length };
+  return {
+    trauma: state.trauma, hitStop: performance.now() < state.hitStopUntil,
+    beamPulse: state.beamPulse, hover: state.hoverRingId,
+    particles: particlePool.filter((p) => p.active).length,
+    // M3 feedback audit: counts per event, so the render check can
+    // assert each bundle actually fired.
+    feedback: { ...state.feedback },
+    comet: state.cometAnim ? { active: true, t: state.cometAnim.t } : { active: false, t: 0 },
+    lamp: state.lampLevel,
+  };
 }
 
 import { linkedFollowers } from './physics.js';
@@ -1073,7 +1189,11 @@ function startLevelById(id, opts = {}) {
   state.hoverRingId = null;
   state.warnedDeadlines = new Set();
   state.warnedLastTurn = false;
+  state.warningCollector = null;
+  state.pulsingPips = new Set();
   state.beamPulse = 0;
+  state.lampLevel = 1;
+  state.lampTarget = 1;
   hideToast();
   $('pops').innerHTML = '';
   clearParticles();
@@ -1103,6 +1223,7 @@ function doRotate(ringId, dir, via) {
     const reason = state.run.deniedReason || 'none';
     SFX.denied();
     addTrauma(0.08);
+    state.feedback.denied += 1;
     state.lastDenialAt = performance.now();
     toast(`${DENIED_TITLE[reason] || 'Cannot turn'} — ${DENIED_TEXT[reason] || DENIED_TEXT.none}`);
     const view = ringViews.find((v) => v.ring.id === ringId);
@@ -1126,11 +1247,35 @@ function doRotate(ringId, dir, via) {
   const idx = level.rings.indexOf(ring);
   SFX.rotate(idx);
   addTrauma(0.14);
+  state.feedback.rotate += 1;
+  // The turn answers on the ring itself: the turned ring's lenses
+  // flare for a beat (and the followers it drags flare with it),
+  // so a rotation reads even before the beam is traced.
+  const view = ringViews[idx];
+  if (view) view.turnFlash = 1;
+  const followers = linkedFollowers(level, ringId);
+  for (const f of followers) {
+    const fv = ringViews.find((v) => v.ring.id === f.id);
+    if (fv) fv.turnFlash = 1;
+  }
   // The gear drag has a sound of its own: if this ring drags a
   // follower, the player hears the clunk under the chime.
-  if (linkedFollowers(level, ringId).length) {
+  if (followers.length) {
     SFX.gear();
     addTrauma(0.06);
+  }
+  // A beam bending through a prism pings — the prism's sound
+  // existed since M1 but was never wired to the turn (M3).
+  if (ev && ev.beams) {
+    for (const beam of ev.beams) {
+      for (const cell of beam.cells) {
+        if (!cell.prism) continue;
+        const pp = spokePoint(RING_RADII[cell.ring], cell.spoke, 0.7);
+        spawnBurst(pp.x, 0.7, pp.z, 8, 0x5ee8d4, 1.1, 0.08);
+        SFX.prism();
+        state.feedback.prism += 1;
+      }
+    }
   }
   // Newly lit collectors: a burst at the crystal, a pop, a chime,
   // and the beam pulse — the moment the light arrives must read.
@@ -1146,12 +1291,30 @@ function doRotate(ringId, dir, via) {
     }
     SFX.lit();
     state.beamPulse = 1;
+    state.feedback.lit += 1;
+    state.pulsingPips = new Set(ev.newly);
     addTrauma(0.22);
     hitStop(0.04);
     flash();
-  } else if (ev && ev.comets && ev.comets.length) {
-    // A comet did the work: name it, so the free light never
-    // looks like a bug.
+  } else if (!ev.comets || !ev.comets.length) {
+    // The light found no new star: a soft falling tone, a word,
+    // and a small silver puff on the ring's near arc — turning is
+    // exploration, and exploration must not sting (M3: the miss
+    // previously had sound + toast but no visible answer on the
+    // orrery itself). A comet-only turn skips this: the comet pop
+    // below is the news, not a miss.
+    SFX.miss();
+    state.feedback.miss += 1;
+    addTrauma(0.05);
+    const pp = spokePoint(RING_RADII[idx], 4, 0.7);
+    spawnBurst(pp.x, 0.7, pp.z, 6, 0x8a9ab8, 0.8, 0.07);
+    toast('The light found no new star — the rings moved, the night goes on.');
+  }
+  // A comet did the work (or helped): the streak sweeps the sky,
+  // the sky flashes teal, and the pop names the star — the free
+  // light never looks like a bug. Independent of the lit branch:
+  // a turn can light stars AND catch a comet.
+  if (ev && ev.comets && ev.comets.length) {
     for (const cid of ev.comets) {
       const cv = collectorViews.find((v) => v.collector.id === cid);
       if (cv) {
@@ -1163,12 +1326,8 @@ function doRotate(ringId, dir, via) {
     }
     SFX.comet();
     state.beamPulse = 1;
-  } else {
-    // The light found no new star: a soft falling tone and a word
-    // — turning is exploration, and exploration must not sting.
-    SFX.miss();
-    addTrauma(0.05);
-    toast('The light found no new star — the rings moved, the night goes on.');
+    fireCometStreak();
+    cometFlash();
   }
   syncLevelView();
   renderBeams();
@@ -1185,7 +1344,11 @@ function doWait() {
   if (!state.run || state.phase !== 'playing' || state.demo) return false;
   ensureAudio();
   act(state.run, { type: 'wait' });
-  SFX.click();
+  // Waiting is a real turn with a real cost, so it answers: a
+  // soft low tick and a breath of the lamp — quiet, but not dead.
+  SFX.wait();
+  state.feedback.wait += 1;
+  addTrauma(0.03);
   const ev = state.run.lastEvent;
   if (ev && ev.comets && ev.comets.length) {
     for (const cid of ev.comets) {
@@ -1199,6 +1362,8 @@ function doWait() {
     }
     SFX.comet();
     state.beamPulse = 1;
+    fireCometStreak();
+    cometFlash();
   }
   syncLevelView();
   renderBeams();
@@ -1221,9 +1386,12 @@ function checkRunEnd() {
     }
     persistSave();
     SFX.win();
+    state.feedback.win += 1;
     addTrauma(0.55);
     hitStop(0.12);
     flash();
+    // The whole dome answers the win: a golden burst at the lamp.
+    spawnBurst(0, 1.2, 0, 24, 0xffd98a, 2.2, 0.12);
     const parts = run.scoreParts;
     $('complete-score').textContent = `Score ${run.score}`;
     $('complete-parts').textContent = `Clear 1000 · collectors ${parts.collectors} · turns spare ${parts.spare}`;
@@ -1240,7 +1408,11 @@ function checkRunEnd() {
   } else {
     state.phase = 'gameover';
     SFX.lose();
+    state.feedback.lose += 1;
     addTrauma(0.4);
+    // The night fades: the sun-lamp dims until a fresh night
+    // restores it — the loss reads in the world, not just the panel.
+    state.lampTarget = 0.3;
     const reason = run.failReason === 'late'
       ? `A collector's deadline passed unlit — the night moved on without them.`
       : `The turn budget ran out with collectors still dark.`;
@@ -1254,7 +1426,11 @@ function checkRunEnd() {
 function restartLevel() {
   if (!state.run) return;
   ensureAudio();
-  SFX.click();
+  // Restart answers too: a rising sweep and a breath of shake —
+  // the rings visibly spin back to their opening places.
+  SFX.restart();
+  state.feedback.restart += 1;
+  addTrauma(0.06);
   startLevelById(state.levelId, { silent: true });
 }
 
@@ -1332,7 +1508,16 @@ function updateHud(suppressWarnings = false) {
     span.dataset.collector = c.id;
     span.title = done ? `${c.name} is lit` : `${c.name} waits for light, by turn ${c.deadline}`;
     span.innerHTML = `<span class="star">✦</span> ${c.name} <span class="due">${done ? 'lit' : 'by ' + c.deadline}</span>`;
+    if (state.pulsingPips.has(c.id)) span.classList.add('pulse');
     pips.appendChild(span);
+    // M3: a warning names its collector — the moment that
+    // collector lights, the warning is stale and clears at once
+    // (M2 live finding: the toast lagged a turn behind the light,
+    // and only its 4s timer ever cleared it).
+    if (state.warningCollector === c.id && done) {
+      state.warningCollector = null;
+      hideToast();
+    }
     // Deadline explanation, at the moment it matters: the first
     // time a collector is one turn from their deadline, say so —
     // once per collector per night, never an oracle (it names the
@@ -1345,6 +1530,7 @@ function updateHud(suppressWarnings = false) {
     // one; the turn-0 paint of a deadline-1 collector fired it).
     if (!suppressWarnings && run.turn >= 1 && !done && due === 1 && run.phase === 'playing' && !state.warnedDeadlines.has(c.id)) {
       state.warnedDeadlines.add(c.id);
+      state.warningCollector = c.id;
       toast(`${c.name} must catch the light by turn ${c.deadline} — one turn left!`);
       const cv = collectorViews.find((v) => v.collector.id === c.id);
       if (cv) {
@@ -1379,6 +1565,9 @@ function updateHud(suppressWarnings = false) {
   // Best line on the menu.
   const best = save.best[level.id];
   $('menu-best').textContent = best ? `Night ${level.id} best: ${best.score} (Rank ${best.rank})` : '';
+  // The pip pulse plays once, on the paint right after the light
+  // arrives — later paints rebuild the pips without it.
+  state.pulsingPips.clear();
 }
 
 // The ring buttons: a pair per ring (⟲ counter-clockwise, ⟳
@@ -1551,6 +1740,9 @@ function toMenu() {
   state.phase = 'menu';
   state.run = null;
   state.demo = false;
+  state.warningCollector = null;
+  state.lampLevel = 1;
+  state.lampTarget = 1;
   stopMusic();
   hideToast();
   clearParticles();
@@ -1613,7 +1805,12 @@ function wrapPi(x) {
 }
 function animate(now) {
   requestAnimationFrame(animate);
-  const rawDt = Math.min(0.1, (now - lastT) / 1000 || 0.016);
+  // gapS is the REAL frame gap (uncapped): under swiftshader a
+  // frame can span seconds, and purely visual easings (the lamp)
+  // must run on wall-clock time, not on the sim's clamped dt —
+  // otherwise they crawl frame by frame (M3 render-check find).
+  const gapS = Math.min(2, (now - lastT) / 1000 || 0.016);
+  const rawDt = Math.min(0.1, gapS);
   lastT = now;
   const dt = now < state.hitStopUntil ? 0 : rawDt;
   if (state.run && state.phase === 'playing' && !state.demo) state.runTime += rawDt;
@@ -1622,6 +1819,7 @@ function animate(now) {
   updateAutopilot(now);
   updateHover();
   updateParticles(dt);
+  updateCometStreak(dt);
 
   // Rings ease toward the sim's offsets (shortest way around, so
   // a 7→0 wrap spins one step forward, never 315° back).
@@ -1636,6 +1834,14 @@ function animate(now) {
       for (const lens of view.lenses) {
         const s = lens.scale.x + ((hovered ? 1.3 : 1) - lens.scale.x) * Math.min(1, dt * 10);
         lens.scale.setScalar(s);
+      }
+      // Turn flash: the lenses flare bright for a beat after
+      // their ring turns, then settle back to their idle glow.
+      if (view.turnFlash > 0) {
+        view.turnFlash = Math.max(0, view.turnFlash - dt * 2.2);
+        for (const lens of view.lenses) lens.material.emissiveIntensity = 0.5 + view.turnFlash * 1.6;
+      } else {
+        for (const lens of view.lenses) lens.material.emissiveIntensity = 0.5;
       }
       if (view.gearMark) {
         view.gearMark.mesh.rotation.y = -view.group.rotation.y * view.gearMark.ratio * 2;
@@ -1665,6 +1871,15 @@ function animate(now) {
     for (const mv of moonViews) {
       mv.mesh.position.y = 1.15 + Math.sin(now * 0.001 + mv.moon.spoke) * 0.08;
     }
+  }
+  // The sun-lamp eases toward its target brightness on WALL
+  // time (gapS): dim on a loss, full again on a fresh night or
+  // back at the menu. dt is frame-clamped for the sim and would
+  // make the dim crawl under a slow renderer.
+  if (sunLamp && sunLight) {
+    state.lampLevel += (state.lampTarget - state.lampLevel) * Math.min(1, gapS * 1.5);
+    sunLight.intensity = 26 * state.lampLevel;
+    sunLamp.material.emissiveIntensity = 2.4 * state.lampLevel;
   }
   // Star motes drift on a slow current.
   if (starPool) {
@@ -1781,6 +1996,28 @@ window.__starwheel = {
   },
   feel() { return feelInfo(); },
   audio() { return audioInfo(); },
+  // The 3D comet streak, for the render check's comet-presence
+  // assertion (M3: the comet must be visible in the scene).
+  comet() {
+    return state.cometAnim ? { active: true, t: state.cometAnim.t } : { active: false, t: 0 };
+  },
+  // Screen position of the comet head while it streaks — the
+  // render check asserts it is actually on screen (in the open
+  // sky band, not behind the HUD or above the frame).
+  cometScreen() {
+    if (!state.cometAnim || !cometStreak || !camera) return null;
+    const wp = new THREE.Vector3();
+    cometStreak.head.getWorldPosition(wp);
+    return screenOf(wp);
+  },
+  // Screen position of a point on a ring's bare brass arc (a spoke
+  // with no lens) — the render check clicks it to prove the arc
+  // itself turns the ring (M1/M2 live finding).
+  arcScreen(ringId, spoke) {
+    const view = ringViews.find((v) => v.ring.id === ringId);
+    if (!view || !camera) return null;
+    return screenOf(spokePoint(RING_RADII[view.index], spoke, 0.55));
+  },
   ringScreen(id) {
     const view = ringViews.find((v) => v.ring.id === id);
     if (!view || !camera || !view.lenses.length) return null;
