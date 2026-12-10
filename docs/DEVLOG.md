@@ -1,5 +1,15 @@
 # Starwheel — Devlog
 
+## v0.3.0 — M3: feel & juice (2026-12-10)
+
+Every event now fires a full feedback bundle within a beat, and the render check audits it by count instead of trusting the code path: rotate, lit, miss, denied, comet, prism, wait, restart, win, lose each increment a counter the harness asserts in the right scenario. The turn answers on the ring itself now — the turned ring's lenses flare for a beat (followers it drags flare with it) — and a miss puffs silver on the ring's near arc, so no turn is ever silent in the world. A beam bending through a prism finally pings (the sound existed since M1 and was never wired). Waiting has its own soft low tick instead of a generic click; restarting sweeps upward; winning bursts gold at the lamp; losing dims the sun-lamp until a fresh night restores it.
+
+**The comet is in the sky at last.** When a comet fires, a teal streak with a tapered tail sweeps across the dome from upper left to upper right, the sky flashes teal, and the pop names the star it lights — the free light never looks like a bug, and a turn can now light stars *and* catch a comet (the old code made the two mutually exclusive).
+
+**Fixed, from the M2 live playtest:** the bare brass arc turns its ring — a wide invisible hit band now sits over each ring, so a tap anywhere on the arc rotates it (the thin torus alone was a few pixels wide and read as dead). The deadline warning clears the moment its collector lights (it used to lag a turn, cleared only by its 4s timer). "Turn It Again" leaves no stale warning at turn 0 — the replay path is clean, locked by a regression test (a headless repro of the exact M2 scenario did not reproduce it, so the fix is the tracked-warning clearing plus the regression). The ring name plates are bigger, brighter and leaned back toward the camera — SUN / STAR / MOON now read at play distance instead of clipping at the viewport's bottom edge. HUD collector pips pop when their star lights.
+
+**The gates held:** smoke 257/257, bot all gates (decision clears all 12 at par; random 0/500 everywhere), render check green with the new M3 assertions — the bare-arc tap, the Bellatrix warning clearing on the light, the prism ping on Night 6, the visible comet streak on Night 8, the lamp dimming on a loss.
+
 ## v0.2.0 — M2: twelve nights (2026-12-10)
 
 The orrery now holds twelve nights, pars 5, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15 — strictly increasing from Night 3 on, each solver-certified, each with its own identity (layout, rings, gears, par). The late nights are a different game from the early ones: sparse lenses and tight deadlines mean every turn is a positioning decision, and the last three nights combine the systems the first three only hinted at.
