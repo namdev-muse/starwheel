@@ -1,4 +1,4 @@
-// Starwheel v0.2.0 — bot harness (anti-slop gates).
+// Starwheel v0.3.0 — bot harness (anti-slop gates).
 // Run: node tests/bot.js
 //
 // Gates (M2 — 12 nights, pars 5,5,6,7,8,9,10,11,12,13,14,15):

@@ -1,6 +1,6 @@
-// Starwheel v0.2.0 — headless browser render check.
+// Starwheel v0.3.0 — headless browser render check.
 // Serves the game dir over local HTTP, loads it in a headless
-// browser, and asserts the M2 build by hook and by eye:
+// browser, and asserts the M3 build by hook and by eye:
 //   - the menu renders over a LIVE demo (the demo orrery replays
 //     the solver route behind the panels), with the version
 //     readable, no engine text, one clear primary Play action,
@@ -34,6 +34,15 @@
 //     comet night's comet fires and lights its star when waited
 //     for; no warning toast survives a restart (M1 live finding —
 //     warnings need turn >= 1)
+//   - M3 feel & juice: every event counts its feedback bundle
+//     (rotate/lit/miss/denied/comet/prism/wait/restart/win/lose);
+//     the bare brass arc turns its ring on tap (M1/M2 live
+//     finding); a deadline warning clears the moment its collector
+//     lights (M2 live finding — the lag); "Turn It Again" leaves
+//     no stale warning at turn 0 (M2 live finding); a comet fires
+//     a visible 3D streak across the sky; a prism bend pings;
+//     a miss puffs silver on the ring; a loss dims the sun-lamp;
+//     the name plates are big, bright and in frame
 //   - Play starts night 1 with the HUD (turns gauge, collector
 //     board, gear readout, 6 brass ring buttons, GEARS / SHADOW &
 //     COMETS chips); a real canvas click on a ring turns it and
@@ -263,7 +272,7 @@ try {
   check('menu shows the version, no engine text', await page.evaluate(() => {
     const v = document.querySelector('#menu-version').textContent;
     const body = document.body.innerText;
-    return v.includes('v0.2.0') && !body.includes('Three.js') && !body.includes('0.160.0');
+    return v.includes('v0.3.0') && !body.includes('Three.js') && !body.includes('0.160.0');
   }));
   check('menu lists 12 nights in the night select', await page.evaluate(() => {
     document.querySelector('#btn-levels').click();
@@ -322,6 +331,9 @@ try {
   }));
   check('the beam pulse reads right after the turn', await page.evaluate(() => window.__starwheel.feel().beamPulse > 0));
   await page.waitForTimeout(900);
+  // Active-play shot for the M3 eye-inspection (name plates, beams,
+  // lit crystal) — the scorecard evidence starts here.
+  await shot(page, 'play-n1-1280x720.png');
   await clickRing('r2', 2);
   check('real canvas click turns the Moon Ring forward (turn 2, Deneb lit)', await page.evaluate(() => {
     const i = window.__starwheel.info();
@@ -355,6 +367,32 @@ try {
   }));
   await shot(page, 'complete-1280x720.png');
 
+  // --- M3: feedback audit + Turn It Again --------------------------------
+  // The real-click playthrough: 5 rotates, 4 turns that lit a
+  // star, 1 miss (the positioning turn), 1 win.
+  check('M3 feedback audit: rotate/lit/miss/win all fired', await page.evaluate(() => {
+    const f = window.__starwheel.feel().feedback;
+    return f.rotate === 5 && f.lit === 4 && f.miss === 1 && f.win === 1;
+  }));
+  // Turn It Again (M2 live finding): the previous game's warning
+  // must not survive the replay — the fresh night opens clean.
+  await page.click('#btn-replay');
+  await page.waitForFunction(() => window.__starwheel.info().turn === 0, null, { timeout: 15000 });
+  await page.waitForTimeout(1600);
+  check('M3: no stale warning after Turn It Again (M2 live finding)', await page.evaluate(() => {
+    const el = document.getElementById('hud-toast');
+    return el.classList.contains('hidden') && el.textContent === '' &&
+      window.__starwheel.state.phase === 'playing';
+  }));
+  // Win night 1 again (hook solver path) so the R-restart check
+  // below still starts from the complete screen.
+  const sol1b = await page.evaluate(() => window.__starwheel.solution(1));
+  for (let idx = 0; idx < sol1b.path.length; idx++) {
+    await page.evaluate((mv) => window.__starwheel.rotate(mv.ring, mv.dir), sol1b.path[idx]);
+    await page.waitForFunction((t) => window.__starwheel.info().turn === t, idx + 1, { timeout: 15000 });
+  }
+  await page.waitForFunction(() => window.__starwheel.state.phase === 'complete', null, { timeout: 15000 });
+
   // --- R restarts from the win panel --------------------------------------
   await page.keyboard.press('r');
   await page.waitForFunction(() => window.__starwheel.state.phase === 'playing', null, { timeout: 15000 });
@@ -364,9 +402,13 @@ try {
   // --- wait, restart, pause -------------------------------------------------
   await page.evaluate(() => window.__starwheel.wait());
   check('wait spends a turn', await page.evaluate(() => window.__starwheel.info().turn === 1));
+  check('M3: waiting counts its feedback bundle', await page.evaluate(() =>
+    window.__starwheel.feel().feedback.wait >= 1));
   await page.keyboard.press('r');
   await page.waitForFunction(() => window.__starwheel.info().turn === 0, null, { timeout: 15000 });
   check('R restarts the night (turn back to 0)', await page.evaluate(() => window.__starwheel.info().turn === 0));
+  check('M3: restarting counts its feedback bundle', await page.evaluate(() =>
+    window.__starwheel.feel().feedback.restart >= 1));
   await page.keyboard.press('p');
   await page.waitForFunction(() => !document.getElementById('pause').classList.contains('hidden'), null, { timeout: 5000 });
   check('P pauses and focuses Resume', await page.evaluate(() => document.activeElement && document.activeElement.id === 'btn-resume'));
@@ -383,6 +425,7 @@ try {
     return i.collectors.filter((c) => c.done).length === 0 && toast.includes('no new star');
   }));
   check('a turn that lights nothing still adds a little trauma', await page.evaluate(() => window.__starwheel.feel().trauma > 0));
+  check('M3: a miss puffs silver on the ring (particles live)', await page.evaluate(() => window.__starwheel.feel().particles > 0));
   // Hover link, both directions: button -> ring, ring -> button.
   await page.hover('.ring-btn[data-ring="r0"][data-dir="1"]');
   check('hovering a brass dial lights its 3D ring', await page.evaluate(() =>
@@ -393,6 +436,20 @@ try {
   await page.waitForFunction(() => window.__starwheel.feel().hover === 'r1', null, { timeout: 15000 });
   check('hovering a 3D ring lights its brass dials', await page.evaluate(() =>
     document.querySelector('.ring-group[data-ring="r1"]').classList.contains('hover')));
+  await page.keyboard.press('r');
+  await page.waitForFunction(() => window.__starwheel.info().turn === 0, null, { timeout: 15000 });
+
+  // --- M3: the bare brass arc turns its ring ------------------------------
+  // Click the Sun Ring's bare arc at spoke 5 (no lens there on
+  // night 1) — the hit band must catch it and turn the ring
+  // (M1/M2 live finding: the thin torus read as dead).
+  const arcPos = await page.evaluate(() => window.__starwheel.arcScreen('r0', 5));
+  await page.mouse.click(arcPos.x, arcPos.y);
+  await page.waitForFunction(() => window.__starwheel.info().turn === 1, null, { timeout: 15000 });
+  check('M3: tapping the bare brass arc turns the Sun Ring', await page.evaluate(() => {
+    const i = window.__starwheel.info();
+    return i.turn === 1 && i.rings.find((r) => r.id === 'r0').offset === 1;
+  }));
   await page.keyboard.press('r');
   await page.waitForFunction(() => window.__starwheel.info().turn === 0, null, { timeout: 15000 });
 
@@ -425,6 +482,14 @@ try {
     // info().phase is the UI phase ('gameover'); the sim phase lives on run.
     return i.phase === 'gameover' && i.run && i.run.phase === 'lost' && i.failReason === 'late' && detail.includes('deadline');
   }));
+  // M3: the loss dims the sun-lamp in the world (and counts its
+  // feedback bundle). Fail-state shot for the scorecard evidence.
+  await page.waitForFunction(() => window.__starwheel.feel().lamp < 0.6, null, { timeout: 15000 });
+  check('M3: the loss dims the sun-lamp in the world', await page.evaluate(() => {
+    const f = window.__starwheel.feel();
+    return f.lamp < 0.6 && f.feedback.lose >= 1;
+  }));
+  await shot(page, 'gameover-1280x720.png');
   await page.click('#btn-retry');
   await page.waitForFunction(() => window.__starwheel.info().turn === 0, null, { timeout: 15000 });
   check('Try Again restarts after a loss', await page.evaluate(() => window.__starwheel.info().turn === 0));
@@ -473,6 +538,8 @@ try {
     const toast = document.getElementById('hud-toast').textContent;
     return i.deniedReason === 'linked' && i.turn === 0 && toast.includes('Geared ring');
   }));
+  check('M3: the denial counts its feedback bundle', await page.evaluate(() =>
+    window.__starwheel.feel().feedback.denied >= 1));
   // Play the solver path for night 3 (par 6, 6 collectors, score 2950).
   const sol3 = await page.evaluate(() => window.__starwheel.solution(3));
   check('night 3 has a solver path at par 6', sol3 && sol3.turns === 6 && sol3.path.length === 6);
@@ -519,6 +586,8 @@ try {
     const i = window.__starwheel.info();
     return i.turn === 9 && i.score === 1000 + 300 * 6 + 50 * (12 - 9);
   }));
+  check('M3: a prism bend pings (feedback counted)', await page.evaluate(() =>
+    window.__starwheel.feel().feedback.prism >= 1));
   await shot(page, 'shadow-night6-1280x720.png');
 
   // --- M2: the comet night's comet fires when waited for ------------
@@ -542,6 +611,18 @@ try {
     return gienah.done === true && i.run && i.run.phase === 'playing' &&
       i.run.lastEvent.comets.includes('d');
   }));
+  // M3: the comet is visible in the 3D scene, not just a pop —
+  // the streak sweeps the sky above the dome when it fires, and
+  // its head sits on screen in the open sky band (not behind the
+  // HUD, not above the frame — the first path failed that).
+  check('M3: the comet streaks across the 3D sky when it fires', await page.evaluate(() => {
+    const c = window.__starwheel.comet();
+    const f = window.__starwheel.feel().feedback;
+    const s = window.__starwheel.cometScreen();
+    return c.active === true && f.comet >= 1 && s !== null &&
+      s.x > 0 && s.x < 1280 && s.y > 90 && s.y < 640;
+  }));
+  await shot(page, 'comet-night8-1280x720.png');
 
   // --- M2: the grand orrery clears at par 15 -------------------------
   await page.goto(`http://127.0.0.1:${port}/?tower=12&unlock=1`, { waitUntil: 'commit', timeout: 90000 });
@@ -554,12 +635,29 @@ try {
   }));
   const sol12 = await page.evaluate(() => window.__starwheel.solution(12));
   check('night 12 has a solver path at par 15', sol12 && sol12.turns === 15 && sol12.path.length === 15);
-  for (let idx = 0; idx < sol12.path.length; idx++) {
+  check('night 12 opens on the solver line (r0+ lights Lesath, then Bellatrix)',
+    sol12.path[0].type === 'rotate' && sol12.path[0].ring === 'r0' && sol12.path[0].dir === 1 &&
+    sol12.path[1].type === 'rotate' && sol12.path[1].ring === 'r0' && sol12.path[1].dir === 1);
+  // M3: Bellatrix is due turn 2 — after turn 1 the HUD tick warns
+  // by name; the moment turn 2 lights her, the warning clears
+  // (M2 live finding — the lag).
+  const play12 = async (idx) => {
     const mv = sol12.path[idx];
     if (mv.type === 'wait') await page.evaluate(() => window.__starwheel.wait());
     else await page.evaluate((m) => window.__starwheel.rotate(m.ring, m.dir), mv);
     await page.waitForFunction((t) => window.__starwheel.info().turn === t, idx + 1, { timeout: 15000 });
-  }
+  };
+  await play12(0);
+  await page.waitForFunction(() => document.getElementById('hud-toast').textContent.includes('Bellatrix must catch the light by turn 2'), null, { timeout: 15000 });
+  check('M3: Bellatrix warns by name one turn from her deadline', await page.evaluate(() =>
+    document.getElementById('hud-toast').textContent.includes('one turn left')));
+  await play12(1);
+  check('M3: the warning clears the moment Bellatrix lights (M2 lag fixed)', await page.evaluate(() => {
+    const el = document.getElementById('hud-toast');
+    const bellatrix = window.__starwheel.info().collectors.find((c) => c.id === 'e');
+    return el.classList.contains('hidden') && el.textContent === '' && bellatrix.done === true;
+  }));
+  for (let idx = 2; idx < sol12.path.length; idx++) await play12(idx);
   await page.waitForFunction(() => window.__starwheel.state.phase === 'complete', null, { timeout: 15000 });
   check('the grand orrery clears at par 15 (score 1000 + 2400 + 150)', await page.evaluate(() => {
     const i = window.__starwheel.info();

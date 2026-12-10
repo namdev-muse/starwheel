@@ -1,4 +1,4 @@
-// Starwheel v0.2.0 — smoke tests for the pure sim (physics.js).
+// Starwheel v0.3.0 — smoke tests for the pure sim (physics.js).
 // Run: node tests/smoke.js
 import {
   VERSION, SLOTS, LEVELS, levelById, createRun, startRun, act, solve,
@@ -15,7 +15,7 @@ function check(name, cond, extra) {
 }
 
 console.log('smoke: Starwheel ' + VERSION);
-check('version is 0.2.0', VERSION === '0.2.0', VERSION);
+check('version is 0.3.0', VERSION === '0.3.0', VERSION);
 check('12 levels defined', LEVELS.length === 12);
 check('eight spokes around the orrery', SLOTS === 8);
 

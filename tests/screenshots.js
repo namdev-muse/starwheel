@@ -1,4 +1,4 @@
-// Starwheel v0.1.0 — screenshot sweep.
+// Starwheel v0.3.0 — screenshot sweep.
 // Serves the game dir over local HTTP, loads it in a headless
 // browser, and captures menu + gameplay + nights 2/3 + fail states
 // at 1280x720 (the README shots) plus 2560x1080 and 1080x2340
