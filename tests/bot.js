@@ -1,7 +1,7 @@
-// Starwheel v0.3.0 — bot harness (anti-slop gates).
+// Starwheel v0.4.0 — bot harness (anti-slop gates).
 // Run: node tests/bot.js
 //
-// Gates (M2 — 12 nights, pars 5,5,6,7,8,9,10,11,12,13,14,15):
+// Gates (M4 — 12 nights, pars 5,5,6,7,8,9,10,11,12,13,14,15):
 //  - Decision bot (exact BFS search, replayed through act())
 //    clears every level within budget, in exactly par turns.
 //  - No-input bot (wait every turn) loses every level.
@@ -23,7 +23,7 @@
 //  - Shadow-blind bot (the solver with moons disabled) still
 //    clears every M1 level at par — no M1 level has a moon, so
 //    ignoring them changes nothing. M4 moon levels must fail it.
-import { LEVELS, startRun, act, solve, mulberry32 } from '../physics.js';
+import { LEVELS, startRun, act, solve, mulberry32, applyRotation, traceBeams, rotatableRings } from '../physics.js';
 
 let failed = 0;
 function check(name, cond, extra) {
@@ -75,6 +75,44 @@ function playRandom(run, rng) {
       }
     }
     if (!acted) act(run, { type: 'wait' });
+  }
+  return run;
+}
+
+// Rotate-nearest: light the unlit collector with the nearest
+// deadline if any single rotation does it, else spin the Sun Ring
+// clockwise. A greedy "chase the deadline" one-strategy bot.
+function playRotateNearest(run) {
+  while (run.phase === 'playing') {
+    const level = run.level;
+    const unlit = level.collectors.filter((c) => !run.lit.has(c.id));
+    const nearest = unlit.slice().sort((a, b) => a.deadline - b.deadline)[0];
+    let picked = null;
+    if (nearest) {
+      for (const ring of rotatableRings(level)) {
+        for (const dir of [1, -1]) {
+          const next = applyRotation(level, run.offsets, ring, dir);
+          if (traceBeams(level, next).lit.includes(nearest.id)) { picked = { ring, dir }; break; }
+        }
+        if (picked) break;
+      }
+    }
+    if (!picked) {
+      const rings = rotatableRings(level);
+      picked = { ring: rings[0], dir: 1 };
+    }
+    if (!act(run, { type: 'rotate', ring: picked.ring, dir: picked.dir })) act(run, { type: 'wait' });
+  }
+  return run;
+}
+
+// Rotate-biggest: always spin the ring with the most lenses,
+// clockwise — the "spin the fattest ring" one-strategy bot.
+function playRotateBiggest(run) {
+  const rings = run.level.rings.filter((r) => !r.link);
+  const biggest = rings.slice().sort((a, b) => b.lenses.length - a.lenses.length)[0];
+  while (run.phase === 'playing') {
+    if (!act(run, { type: 'rotate', ring: biggest.id, dir: 1 })) act(run, { type: 'wait' });
   }
   return run;
 }
@@ -152,11 +190,41 @@ for (const level of LEVELS) {
       sBlind !== null && sBlind.turns === level.par, sBlind ? `shadow-blind=${sBlind.turns}` : 'null');
   }
 
-  // Comet levels (8, 12): the comet is a seed at M2 — it fires
-  // and lights its star when the player waits for it, but the
-  // optimal route does not need it. The no-input bot below already
-  // proves waiting alone never wins; the smoke suite proves the
-  // seed fires in real play.
+  // Comet-blind: the solver with comets disabled. On the
+  // comet-load-bearing nights (8, 12) the comet is the only road
+  // to its star — the blind solver finds NO solution at all. On
+  // every other level the blind solver still clears at par.
+  const COMET_LEVELS = new Set([8, 12]);
+  const cBlind = solve(level, { ignoreComets: true });
+  if (COMET_LEVELS.has(level.id)) {
+    check(`L${level.id}: comet-blind bot fails (the comet is the only road to its star)`,
+      cBlind === null, cBlind ? `comet-blind=${cBlind.turns}` : 'no comet-blind solution');
+  } else {
+    check(`L${level.id}: comet-blind bot clears the comet-less level`,
+      cBlind !== null && cBlind.turns === level.par, cBlind ? `comet-blind=${cBlind.turns}` : 'null');
+  }
+}
+
+// One-strategy bots, M4: rotate-nearest (always light the
+// nearest-deadline star, else spin the Sun Ring) and
+// rotate-biggest (always spin the ring with the most lenses).
+// The greedy nearest-deadline heuristic clears the tutorial
+// nights and the counterweight, where the puzzle is a straight
+// sequence — and fails every depth night (4, 5, 6, 8, 9, 10, 11,
+// 12), where the systems interact. Rotate-biggest fails
+// everywhere: spinning the fattest ring never lines up the rest.
+for (const level of LEVELS) {
+  const nearest = playRotateNearest(startRun(level.id));
+  const DEPTH_LEVELS = new Set([4, 5, 6, 8, 9, 10, 11, 12]);
+  if (DEPTH_LEVELS.has(level.id)) {
+    check(`L${level.id}: rotate-nearest bot fails the depth night`, nearest.phase === 'lost',
+      `phase=${nearest.phase} lit=${nearest.lit.size}/${level.collectors.length} turn=${nearest.turn}`);
+  } else {
+    console.log(`  L${level.id}: rotate-nearest bot ${nearest.phase} (turn ${nearest.turn}, lit ${nearest.lit.size}/${level.collectors.length}) — early night, no gate`);
+  }
+  const biggest = playRotateBiggest(startRun(level.id));
+  check(`L${level.id}: rotate-biggest bot loses`, biggest.phase === 'lost',
+    `phase=${biggest.phase} fail=${biggest.failReason} turn=${biggest.turn}`);
 }
 
 if (failed > 0) { console.error(`bot: ${failed} failure(s)`); process.exit(1); }

@@ -1,4 +1,4 @@
-// Starwheel v0.3.2 — headless browser render check.
+// Starwheel v0.4.0 — headless browser render check.
 // Serves the game dir over local HTTP, loads it in a headless
 // browser, and asserts the M3 build by hook and by eye:
 //   - the menu renders over a LIVE demo (the demo orrery replays
@@ -328,7 +328,7 @@ try {
   check('menu shows the version, no engine text', await page.evaluate(() => {
     const v = document.querySelector('#menu-version').textContent;
     const body = document.body.innerText;
-    return v.includes('v0.3.2') && !body.includes('Three.js') && !body.includes('0.160.0');
+    return v.includes('v0.4.0') && !body.includes('Three.js') && !body.includes('0.160.0');
   }));
   check('menu lists 12 nights in the night select', await page.evaluate(() => {
     document.querySelector('#btn-levels').click();
@@ -341,6 +341,16 @@ try {
     return i.demo === true && i.run && i.run.turn >= 1;
   }));
   await shot(page, 'menu-1280x720.png');
+
+  // M4: the depth systems are charted now — How to Play no longer
+  // marks shadow/comet as uncharted, and names the comet-only road.
+  check('M4: How to Play charts the shadow/comet systems (the "?" slot is unlocked)', await page.evaluate(() => {
+    document.querySelector('#btn-howto').click();
+    const text = document.querySelector('#howto').innerText;
+    const ok = !text.includes('uncharted') && text.includes('only the comet lights it');
+    document.querySelector('#btn-howto-close').click();
+    return ok;
+  }));
 
   // --- Play starts night 1 ------------------------------------------------
   await page.click('#btn-play', { timeout: 120000 });
@@ -662,6 +672,17 @@ try {
   await page.goto(`http://127.0.0.1:${port}/?tower=8&unlock=1`, { waitUntil: 'commit', timeout: 90000 });
   await page.waitForFunction(() => window.__starwheel && window.__starwheel.state.phase === 'playing', null, { timeout: 60000 });
   await page.waitForFunction(() => window.__starwheel.info().levelId === 8, null, { timeout: 15000 });
+  // M4: the comet board names the pass (turn + star) and Gienah's
+  // pip carries the comet mark — the comet is load-bearing now,
+  // so its star must read as the comet's before any turn is spent.
+  check('M4: the comet board names the turn-5 pass to Gienah', await page.evaluate(() => {
+    const t = document.getElementById('hud-comet-text').textContent;
+    return t.includes('turn 5') && t.includes('Gienah');
+  }));
+  check('M4: Gienah\'s pip carries the comet mark', await page.evaluate(() => {
+    const pip = document.querySelector('#hud-collectors-pips .collector-pip[data-collector="d"]');
+    return pip && pip.querySelector('.comet-mark') !== null && pip.title.includes('Only the comet lights Gienah');
+  }));
   const sol8 = await page.evaluate(() => window.__starwheel.solution(8));
   check('night 8 has a solver path at par 11', sol8 && sol8.turns === 11 && sol8.path.length === 11);
   for (let idx = 0; idx < 4; idx++) {
@@ -712,7 +733,9 @@ try {
   check('night 12 shows gear + moons + prism + comet in the HUD', await page.evaluate(() => {
     const gear = document.getElementById('hud-gear-text').textContent;
     const shadow = document.getElementById('hud-shadow-text').textContent;
-    return gear.includes('Star Ring follows Sun Ring') && shadow.includes('2 shadow moons') && shadow.includes('1 prism');
+    const comet = document.getElementById('hud-comet-text').textContent;
+    return gear.includes('Star Ring follows Sun Ring') && shadow.includes('3 shadow moons') && shadow.includes('1 prism') &&
+      comet.includes('turn 5') && comet.includes('Miaplacidus');
   }));
   const sol12 = await page.evaluate(() => window.__starwheel.solution(12));
   check('night 12 has a solver path at par 15', sol12 && sol12.turns === 15 && sol12.path.length === 15);

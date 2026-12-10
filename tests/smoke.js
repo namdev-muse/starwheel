@@ -1,4 +1,4 @@
-// Starwheel v0.3.2 — smoke tests for the pure sim (physics.js).
+// Starwheel v0.4.0 — smoke tests for the pure sim (physics.js).
 // Run: node tests/smoke.js
 import {
   VERSION, SLOTS, LEVELS, levelById, createRun, startRun, act, solve,
@@ -15,7 +15,7 @@ function check(name, cond, extra) {
 }
 
 console.log('smoke: Starwheel ' + VERSION);
-check('version is 0.3.2', VERSION === '0.3.2', VERSION);
+check('version is 0.4.0', VERSION === '0.4.0', VERSION);
 check('12 levels defined', LEVELS.length === 12);
 check('eight spokes around the orrery', SLOTS === 8);
 
@@ -63,13 +63,14 @@ check('collector spokes are distinct within each level',
   LEVELS.every((l) => new Set(l.collectors.map((c) => c.spoke)).size === l.collectors.length));
 check('collector deadlines sit at or past their solver-path light turn (tight, never impossible)',
   LEVELS.every((l) => {
-    // Deadlines were set from the no-comet solver path (the comet
-    // is an alternative route, not the schedule the deadlines
-    // were tuned against) — so replay through a comet-free run,
-    // or the comet would fire mid-replay and move the light turns.
-    const sol = solve({ ...l, comets: [] });
+    // Comet collectors are lit by the comet at its turn, not by a
+    // beam — their deadline only needs to sit at or past the
+    // comet turn (M4: the comet is the only road to its star).
+    // Beam-lit collectors are tight: deadline within one turn of
+    // their light turn on the solver path.
+    const sol = solve(l);
     if (!sol) return false;
-    const run = createRun({ ...l, comets: [] });
+    const run = createRun(l);
     const lightTurn = {};
     for (const a of sol.path) {
       act(run, a);
@@ -77,7 +78,11 @@ check('collector deadlines sit at or past their solver-path light turn (tight, n
         if (lightTurn[id] === undefined) lightTurn[id] = run.turn;
       }
     }
-    return l.collectors.every((c) => lightTurn[c.id] !== undefined && c.deadline >= lightTurn[c.id] && c.deadline <= lightTurn[c.id] + 1);
+    return l.collectors.every((c) => {
+      const comet = l.comets.find((cm) => cm.collector === c.id);
+      if (comet) return c.deadline >= comet.turn;
+      return lightTurn[c.id] !== undefined && c.deadline >= lightTurn[c.id] && c.deadline <= lightTurn[c.id] + 1;
+    });
   }));
 // --- beam tracing: the lamp shines where the lenses line up ------------------
 {
@@ -323,15 +328,14 @@ check('collector deadlines sit at or past their solver-path light turn (tight, n
 }
 
 // --- M2 level systems: moons, prisms and comets are planted now ---------------
-// M2 plants the seeds M4 will make load-bearing: moons on N6/N10/N12,
-// prisms on N6/N10/N11/N12, comets on N8/N12. The synthetic levels
-// below still prove each rule in isolation; the per-level bot gates
-// in bot.js prove the seeds bite (shadow-blind replay fails, the
-// comet fires in real play).
+// M2 planted the seeds; M4 made the comets load-bearing: moons on
+// N6/N8/N10/N12, prisms on N6/N10/N11/N12, comets on N8/N12. The
+// per-level bot gates in bot.js prove the systems bite
+// (shadow-blind replay fails, comet-blind solver finds nothing).
 {
-  check('systems: the moon levels are exactly 6, 10, 12 (2 moons on N12)',
-    LEVELS.filter((l) => countMoons(l) > 0).map((l) => l.id).join(',') === '6,10,12' &&
-    countMoons(levelById(12)) === 2,
+  check('systems: the moon levels are exactly 6, 8, 10, 12 (3 moons on N12, 1 on N8)',
+    LEVELS.filter((l) => countMoons(l) > 0).map((l) => l.id).join(',') === '6,8,10,12' &&
+    countMoons(levelById(12)) === 3 && countMoons(levelById(8)) === 1,
     LEVELS.map((l) => `${l.id}:${countMoons(l)}`).join(' '));
   check('systems: the prism levels are exactly 6, 10, 11, 12',
     LEVELS.filter((l) => countPrisms(l) > 0).map((l) => l.id).join(',') === '6,10,11,12',
@@ -340,8 +344,13 @@ check('collector deadlines sit at or past their solver-path light turn (tight, n
     LEVELS.filter((l) => l.comets.length > 0).map((l) => l.id).join(',') === '8,12' &&
     LEVELS.filter((l) => l.comets.length > 0).every((l) => l.comets[0].turn === 5),
     LEVELS.map((l) => `${l.id}:${JSON.stringify(l.comets)}`).join(' '));
-  check('systems: every moon level has a prism to bend around it',
-    LEVELS.filter((l) => countMoons(l) > 0).every((l) => countPrisms(l) > 0));
+  check('systems: every moon is either bendable around (its level has a prism) or sits on a comet collector spoke',
+    LEVELS.filter((l) => countMoons(l) > 0).every((l) =>
+      countPrisms(l) > 0 ||
+      l.moons.every((m) => l.comets.some((cm) => {
+        const c = l.collectors.find((cc) => cc.id === cm.collector);
+        return c && c.spoke === m.spoke;
+      }))));
   check('systems: the shadow-blind replay fails on every moon level (the moon is load-bearing)',
     [6, 10, 12].every((id) => {
       const level = levelById(id);
@@ -356,16 +365,64 @@ check('collector deadlines sit at or past their solver-path light turn (tight, n
     [8, 12].every((id) => {
       const level = levelById(id);
       const comet = level.comets[0];
-      const sol = solve({ ...level, comets: [] });
+      // Play the real solver path up to the comet turn, then wait
+      // once: the comet must light its star even though the player
+      // waited instead of turning. (The no-comet path no longer
+      // exists — M4 made the comet the only road to its star.)
+      const sol = solve(level);
       if (!sol) return false;
       const run = startRun(id);
-      // The comet's own collector must be lit by the comet, not
-      // by a beam: play the no-comet solver path up to the comet
-      // turn, then wait once.
       for (let i = 0; i < comet.turn - 1; i++) act(run, sol.path[i]);
       if (run.phase !== 'playing') return false;
       act(run, { type: 'wait' });
       return run.lastEvent.comets.includes(comet.collector) && run.lit.has(comet.collector) && run.phase === 'playing';
+    }));
+}
+
+// --- M4: the comet is load-bearing on N8 and N12 ------------------------------
+// A shadow moon on the LAST ring at the comet collector's spoke
+// swallows every beam to that spoke — no offset state can ever
+// light it. The comet at turn 5 is the only road: a solver that
+// ignores comets finds no solution at all.
+{
+  // Exhaustive proof: walk every reachable offset state (8^3) and
+  // trace the beams — the comet collector never lights by beam.
+  const beamReachable = (level, collectorId) => {
+    const seen = new Set(['0,0,0']);
+    const queue = [[0, 0, 0]];
+    while (queue.length) {
+      const offs = queue.shift();
+      if (traceBeams(level, offs).lit.includes(collectorId)) return true;
+      for (const r of rotatableRings(level)) {
+        for (const d of [1, -1]) {
+          const next = applyRotation(level, offs, r, d);
+          const k = next.join(',');
+          if (!seen.has(k)) { seen.add(k); queue.push(next); }
+        }
+      }
+    }
+    return false;
+  };
+  for (const id of [8, 12]) {
+    const level = levelById(id);
+    const comet = level.comets[0];
+    const target = level.collectors.find((c) => c.id === comet.collector);
+    check(`M4: N${id} has a moon on the last ring at the comet star's spoke (${target.name}, spoke ${target.spoke})`,
+      level.moons.some((m) => m.ring === level.rings.length - 1 && m.spoke === target.spoke),
+      JSON.stringify(level.moons));
+    check(`M4: N${id} ${target.name} is beam-unreachable from every offset state (exhaustive)`,
+      !beamReachable(level, comet.collector));
+    check(`M4: N${id} comet-blind solver finds NO solution (the comet is load-bearing)`,
+      solve(level, { ignoreComets: true }) === null,
+      JSON.stringify(solve(level, { ignoreComets: true })));
+    check(`M4: N${id} full solver still clears at par ${level.par}`,
+      solve(level) !== null && solve(level).turns === level.par,
+      JSON.stringify(solve(level)));
+  }
+  check('M4: the comet-blind solver still clears every comet-less level at par',
+    LEVELS.filter((l) => l.comets.length === 0).every((l) => {
+      const s = solve(l, { ignoreComets: true });
+      return s !== null && s.turns === l.par;
     }));
 }
 
@@ -412,8 +469,8 @@ check('collector deadlines sit at or past their solver-path light turn (tight, n
     JSON.stringify(solve(plain, { ignoreMoons: true })));
   check('shadow: the real solver needs the prism route (par 1)',
     solve(level) !== null && solve(level).turns === 1, JSON.stringify(solve(level)));
-  check('shadow: the M2 moon/prism levels are the only ones with them (N6/N10/N11/N12)',
-    LEVELS.filter((l) => countMoons(l) > 0 || countPrisms(l) > 0).map((l) => l.id).join(',') === '6,10,11,12',
+  check('shadow: the moon/prism levels are exactly 6, 8, 10, 11, 12',
+    LEVELS.filter((l) => countMoons(l) > 0 || countPrisms(l) > 0).map((l) => l.id).join(',') === '6,8,10,11,12',
     LEVELS.map((l) => `${l.id}:${countMoons(l)}/${countPrisms(l)}`).join(' '));
 }
 
