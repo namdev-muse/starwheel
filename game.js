@@ -1110,6 +1110,11 @@ function hideToast() {
   clearTimeout(toast._t);
   $('hud-toast').textContent = '';
   $('hud-toast').classList.add('hidden');
+  // The screen-reader status mirrors the toast: a hidden toast must
+  // not leave its words in the page text (v0.3.2 live finding — the
+  // stale warning survived in #sr-status across restarts, so the
+  // playtest read it as a lingering warning).
+  $('sr-status').textContent = '';
 }
 function popAt(screenX, screenY, text, kind = '', ms = 2400) {
   const pops = $('pops');
@@ -1353,6 +1358,21 @@ function doRotate(ringId, dir, via) {
   // second), still once per night.
   updateHud(true);
   checkRunEnd();
+  // Headline moments also toast (v0.3.2): the floating pop is the
+  // in-scene news, but a slow capture can miss it — the toast is
+  // front-and-centre for 4s and lands in the page text. Delayed 2s
+  // so a deadline warning fired on the same tick gets its moment
+  // first (N8: the Achernar warning and the comet land on turn 5);
+  // the turn guard keeps a stale toast off the next turn.
+  if (ev && ev.comets && ev.comets.length) {
+    const first = level.collectors.find((c) => c.id === ev.comets[0]);
+    const turn = state.run.turn;
+    if (first) setTimeout(() => {
+      if (state.run && state.phase === 'playing' && state.run.turn === turn) {
+        toast(`☄ Comet lights ${first.name}!`);
+      }
+    }, 2000);
+  }
   return true;
 }
 
@@ -1385,6 +1405,18 @@ function doWait() {
   renderBeams();
   updateHud();
   checkRunEnd();
+  // Headline moments also toast (v0.3.2 — same reason as in
+  // doRotate: the pop alone never reached the page text). Delayed
+  // 2s so a same-tick deadline warning gets its moment first.
+  if (ev && ev.comets && ev.comets.length) {
+    const first = state.run.level.collectors.find((c) => c.id === ev.comets[0]);
+    const turn = state.run.turn;
+    if (first) setTimeout(() => {
+      if (state.run && state.phase === 'playing' && state.run.turn === turn) {
+        toast(`☄ Comet lights ${first.name}!`);
+      }
+    }, 2000);
+  }
   return true;
 }
 
@@ -1530,9 +1562,15 @@ function updateHud(suppressWarnings = false) {
     // collector lights, the warning is stale and clears at once
     // (M2 live finding: the toast lagged a turn behind the light,
     // and only its 4s timer ever cleared it).
+    // v0.3.2: the clear is VISIBLE, not silent — the toast names
+    // the resolution, so the warning's end reads as clearly as its
+    // start (live finding: the silent clear read as a linger, and
+    // the gold pop alone never reached the page text). Only while
+    // playing; on a winning turn the complete screen is the news.
     if (state.warningCollector === c.id && done) {
       state.warningCollector = null;
-      hideToast();
+      if (run.phase === 'playing') toast(`✦ ${c.name} caught the light!`);
+      else hideToast();
     }
     // Deadline explanation, at the moment it matters: the first
     // time a collector is one turn from their deadline, say so —
