@@ -1,4 +1,4 @@
-// Starwheel v0.3.1 — headless browser render check.
+// Starwheel v0.3.2 — headless browser render check.
 // Serves the game dir over local HTTP, loads it in a headless
 // browser, and asserts the M3 build by hook and by eye:
 //   - the menu renders over a LIVE demo (the demo orrery replays
@@ -211,15 +211,48 @@ async function shot(page, name) {
     }
   }
 }
-// M3 v0.3.1 fix: every .panel plays a 320ms panel-in slide/scale.
-// On a real browser that settles instantly; under swiftshader each
-// compositor frame takes seconds of wall time, so the panel (and any
-// button in it) keeps moving for many seconds and Playwright's
-// stability wait times out after 30s. Poll the box until it stops
-// moving instead of trusting wall-clock time, then do a real click.
+// M3 v0.3.1 fix (revised v0.3.2): every .panel plays a 320ms
+// panel-in slide/scale. On a real browser that settles instantly;
+// under swiftshader each compositor frame takes seconds of wall
+// time, so the panel (and any button in it) keeps moving and
+// Playwright's stability wait times out after 30s. The first
+// version polled the box until two samples matched — racy, because
+// two 300ms-apart samples can agree between slow frames while the
+// animation is still running. Wait for the panel-in animation
+// itself to finish (Web Animations API), then confirm the box is
+// settled, then do a real click.
 async function waitStable(page, selector, timeoutMs = 90000) {
-  const deadline = Date.now() + timeoutMs;
+  // Phase 1: give the panel-in a chance to start (up to 5s of
+  // polling). On a fast machine it may already have finished by
+  // the time we look — then we just proceed. On a slow one the
+  // animation is running as soon as the style applies, even before
+  // the first compositor frame paints.
+  const start = Date.now();
+  let sawRunning = false;
+  while (Date.now() - start < 5000) {
+    const running = await page.evaluate(() =>
+      [...document.querySelectorAll('.panel')]
+        .flatMap((p) => p.getAnimations())
+        .some((a) => a.animationName === 'panel-in' &&
+          (a.playState === 'running' || a.playState === 'pending')));
+    if (running) { sawRunning = true; break; }
+    await page.waitForTimeout(200);
+  }
+  // Phase 2: if it was running, wait until no panel-in is running
+  // or pending. (A finished non-filling animation leaves the
+  // getAnimations() list, so "no running panel-in" — not
+  // "a finished one exists" — is the settled state.)
+  if (sawRunning) {
+    await page.waitForFunction(() =>
+      ![...document.querySelectorAll('.panel')]
+        .flatMap((p) => p.getAnimations())
+        .some((a) => a.animationName === 'panel-in' &&
+          (a.playState === 'running' || a.playState === 'pending')),
+      null, { timeout: timeoutMs });
+  }
+  const deadline = Date.now() + 10000;
   let prev = null;
+  let steady = 0;
   while (Date.now() < deadline) {
     const box = await page.evaluate((sel) => {
       const el = document.querySelector(sel);
@@ -227,9 +260,10 @@ async function waitStable(page, selector, timeoutMs = 90000) {
       const r = el.getBoundingClientRect();
       return [r.x, r.y, r.width, r.height].map((v) => v.toFixed(2)).join(',');
     }, selector);
-    if (box && box === prev) return;
+    if (box && box === prev) { if (++steady >= 3) return; }
+    else steady = 0;
     prev = box;
-    await page.waitForTimeout(300);
+    await page.waitForTimeout(200);
   }
   throw new Error(`waitStable timed out for ${selector} (last box ${prev})`);
 }
@@ -294,7 +328,7 @@ try {
   check('menu shows the version, no engine text', await page.evaluate(() => {
     const v = document.querySelector('#menu-version').textContent;
     const body = document.body.innerText;
-    return v.includes('v0.3.1') && !body.includes('Three.js') && !body.includes('0.160.0');
+    return v.includes('v0.3.2') && !body.includes('Three.js') && !body.includes('0.160.0');
   }));
   check('menu lists 12 nights in the night select', await page.evaluate(() => {
     document.querySelector('#btn-levels').click();
@@ -404,7 +438,11 @@ try {
   await page.waitForTimeout(1600);
   check('M3: no stale warning after Turn It Again (M2 live finding)', await page.evaluate(() => {
     const el = document.getElementById('hud-toast');
+    // v0.3.2: the screen-reader status mirrors the toast — a hidden
+    // toast must not leave its words in the page text.
     return el.classList.contains('hidden') && el.textContent === '' &&
+      document.getElementById('sr-status').textContent === '' &&
+      !document.body.innerText.includes('must catch the light') &&
       window.__starwheel.state.phase === 'playing';
   }));
   // Win night 1 again (hook solver path) so the R-restart check
@@ -587,7 +625,11 @@ try {
   await page.waitForTimeout(1600);
   check('no warning toast at turn 0 after a restart (M1 live finding)', await page.evaluate(() => {
     const el = document.getElementById('hud-toast');
-    return el.classList.contains('hidden') && el.textContent === '';
+    // v0.3.2: #sr-status must be empty too — it kept the last
+    // warning's words in the page text across restarts.
+    return el.classList.contains('hidden') && el.textContent === '' &&
+      document.getElementById('sr-status').textContent === '' &&
+      !document.body.innerText.includes('must catch the light');
   }));
 
   // --- M2: the shadow-moon night shows its readout ------------------
@@ -653,6 +695,14 @@ try {
   await page.waitForTimeout(2500);
   check('M3 fix: the comet pop is still up 2.5s after the wait', await page.evaluate(() =>
     [...document.querySelectorAll('#pops .pop')].some((p) => p.textContent.includes('Comet lights Gienah!'))));
+  // v0.3.2: the headline also toasts (2s after the wait, so a
+  // same-tick deadline warning gets its moment first) — the pop
+  // alone never reached the page text (#pops is aria-hidden).
+  check('M3 fix: the comet also toasts (v0.3.2)', await page.evaluate(() => {
+    const el = document.getElementById('hud-toast');
+    const sr = document.getElementById('sr-status').textContent;
+    return el.textContent.includes('Comet lights Gienah!') && sr.includes('Comet lights Gienah!');
+  }));
   await shot(page, 'comet-night8-1280x720.png');
 
   // --- M2: the grand orrery clears at par 15 -------------------------
@@ -683,10 +733,20 @@ try {
   check('M3: Bellatrix warns by name one turn from her deadline', await page.evaluate(() =>
     document.getElementById('hud-toast').textContent.includes('one turn left')));
   await play12(1);
+  // v0.3.2: the clear is VISIBLE — the toast names the resolution
+  // instead of vanishing silently (the silent clear read as a
+  // linger), and #sr-status carries the same words, not the stale
+  // warning. The old "toast hidden + empty" expectation is retired.
   check('M3: the warning clears the moment Bellatrix lights (M2 lag fixed)', await page.evaluate(() => {
     const el = document.getElementById('hud-toast');
+    const sr = document.getElementById('sr-status').textContent;
     const bellatrix = window.__starwheel.info().collectors.find((c) => c.id === 'e');
-    return el.classList.contains('hidden') && el.textContent === '' && bellatrix.done === true;
+    return !el.classList.contains('hidden') &&
+      el.textContent.includes('Bellatrix caught the light!') &&
+      !el.textContent.includes('must catch the light') &&
+      sr.includes('Bellatrix caught the light!') &&
+      !document.body.innerText.includes('Bellatrix must catch the light') &&
+      bellatrix.done === true;
   }));
   // M3 fix (live playtest NO-GO): the clear must be VISIBLE, not
   // just a hidden toast — a warned star that catches the light
