@@ -1,4 +1,4 @@
-// Starwheel v0.3.0 — a 3D orrery-alignment puzzle (Three.js).
+// Starwheel v0.3.1 — a 3D orrery-alignment puzzle (Three.js).
 //
 // An astronomer's observatory on a mountain peak at night.
 // Concentric brass rings carry star-lenses around a central
@@ -637,10 +637,14 @@ function buildObservatory() {
 // behind the HUD, its start above the frame's top edge — the
 // camera looks down steeply, so the sky is a thin band and the
 // streak must fly in it, not above it).
+// M3 fix (live playtest NO-GO): the streak lasted 1.5s and the
+// pop 2.4s — a headline moment no ~2s-latency capture could
+// catch, so the playtest never saw it. 2.8s reads for a human
+// watching live AND survives a slow capture.
 const COMET_PATH = {
   from: new THREE.Vector3(-11, 2.6, -5),
   to: new THREE.Vector3(11, 2.0, -2.5),
-  dur: 1.5,
+  dur: 2.8,
 };
 function buildCometStreak() {
   const group = new THREE.Group();
@@ -1088,7 +1092,9 @@ function cometFlash() {
   if (settings.reduceFlashing) return;
   const el = $('comet-flash');
   el.classList.add('on');
-  setTimeout(() => el.classList.remove('on'), 450);
+  // 900ms (M3 fix): the 450ms flash was over before a slow
+  // capture could see the sky change colour.
+  setTimeout(() => el.classList.remove('on'), 900);
 }
 function toast(text, ms = 4000) {
   const el = $('hud-toast');
@@ -1105,7 +1111,7 @@ function hideToast() {
   $('hud-toast').textContent = '';
   $('hud-toast').classList.add('hidden');
 }
-function popAt(screenX, screenY, text, kind = '') {
+function popAt(screenX, screenY, text, kind = '', ms = 2400) {
   const pops = $('pops');
   const el = document.createElement('div');
   el.className = 'pop ' + kind;
@@ -1114,8 +1120,11 @@ function popAt(screenX, screenY, text, kind = '') {
   el.style.top = screenY + 'px';
   pops.appendChild(el);
   // 2400ms: long enough to read at browser-tooling latency, short
-  // enough to stay a pop.
-  setTimeout(() => el.remove(), 2400);
+  // enough to stay a pop. Headline moments (comet, a warned star
+  // caught) get 4200ms + the stretched .long animation, so a
+  // ~2s-latency capture can still catch them (M3 live finding).
+  if (ms > 2400) el.classList.add('long');
+  setTimeout(() => el.remove(), ms);
 }
 function screenOf(world) {
   const v = new THREE.Vector3(world.x, world.y, world.z).project(camera);
@@ -1286,7 +1295,14 @@ function doRotate(ringId, dir, via) {
         const wp = new THREE.Vector3(cv.group.position.x, 1.0, cv.group.position.z);
         spawnBurst(wp.x, 1.0, wp.z, 16, 0x9fe8dc, 1.8, 0.1);
         const s = screenOf(wp);
-        popAt(s.x - 34, s.y - 40, `✦ ${cv.collector.name} lit! +300`, 'good');
+        // M3 fix (live playtest NO-GO): the deadline warning
+        // clears the instant its collector lights, but nothing
+        // SAID so — the playtest read the clear as a linger. A
+        // warned star that catches the light gets a gold,
+        // long-lived pop naming the resolution, so the warning's
+        // end is as visible as its start.
+        if (state.warningCollector === cid) popAt(s.x - 34, s.y - 40, `✦ ${cv.collector.name} caught the light!`, 'gold', 4200);
+        else popAt(s.x - 34, s.y - 40, `✦ ${cv.collector.name} lit! +300`, 'good');
       }
     }
     SFX.lit();
@@ -1321,7 +1337,7 @@ function doRotate(ringId, dir, via) {
         const wp = new THREE.Vector3(cv.group.position.x, 1.0, cv.group.position.z);
         spawnBurst(wp.x, 1.0, wp.z, 12, 0x78dccd, 1.6, 0.1);
         const s = screenOf(wp);
-        popAt(s.x - 40, s.y - 40, `☄ Comet lights ${cv.collector.name}!`, 'good');
+        popAt(s.x - 40, s.y - 40, `☄ Comet lights ${cv.collector.name}!`, 'good', 4200);
       }
     }
     SFX.comet();
@@ -1357,7 +1373,7 @@ function doWait() {
         const wp = new THREE.Vector3(cv.group.position.x, 1.0, cv.group.position.z);
         spawnBurst(wp.x, 1.0, wp.z, 12, 0x78dccd, 1.6, 0.1);
         const s = screenOf(wp);
-        popAt(s.x - 40, s.y - 40, `☄ Comet lights ${cv.collector.name}!`, 'good');
+        popAt(s.x - 40, s.y - 40, `☄ Comet lights ${cv.collector.name}!`, 'good', 4200);
       }
     }
     SFX.comet();

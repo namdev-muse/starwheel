@@ -199,6 +199,10 @@ body.reduce-flashing .comet-flash { display: none; }
 }
 .pop.good { color: var(--teal-bright); }
 .pop.bad { color: #e8a49b; }
+.pop.gold { color: #ffd98a; }
+/* A headline pop stretches its rise+fade so a slow capture can
+   still catch it at full opacity (M3 live finding). */
+.pop.long { animation-duration: 3600ms; }
 @keyframes pop-rise {
   0% { opacity: 0; transform: translateY(8px) scale(0.8); }
   8% { opacity: 1; transform: translateY(0) scale(1.08); }
