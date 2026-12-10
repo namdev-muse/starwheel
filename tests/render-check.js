@@ -1,4 +1,4 @@
-// Starwheel v0.3.0 — headless browser render check.
+// Starwheel v0.3.1 — headless browser render check.
 // Serves the game dir over local HTTP, loads it in a headless
 // browser, and asserts the M3 build by hook and by eye:
 //   - the menu renders over a LIVE demo (the demo orrery replays
@@ -211,6 +211,28 @@ async function shot(page, name) {
     }
   }
 }
+// M3 v0.3.1 fix: every .panel plays a 320ms panel-in slide/scale.
+// On a real browser that settles instantly; under swiftshader each
+// compositor frame takes seconds of wall time, so the panel (and any
+// button in it) keeps moving for many seconds and Playwright's
+// stability wait times out after 30s. Poll the box until it stops
+// moving instead of trusting wall-clock time, then do a real click.
+async function waitStable(page, selector, timeoutMs = 90000) {
+  const deadline = Date.now() + timeoutMs;
+  let prev = null;
+  while (Date.now() < deadline) {
+    const box = await page.evaluate((sel) => {
+      const el = document.querySelector(sel);
+      if (!el) return null;
+      const r = el.getBoundingClientRect();
+      return [r.x, r.y, r.width, r.height].map((v) => v.toFixed(2)).join(',');
+    }, selector);
+    if (box && box === prev) return;
+    prev = box;
+    await page.waitForTimeout(300);
+  }
+  throw new Error(`waitStable timed out for ${selector} (last box ${prev})`);
+}
 
 const server = http.createServer((req, res) => {
   const urlPath = decodeURIComponent(new URL(req.url, 'http://localhost').pathname);
@@ -272,12 +294,13 @@ try {
   check('menu shows the version, no engine text', await page.evaluate(() => {
     const v = document.querySelector('#menu-version').textContent;
     const body = document.body.innerText;
-    return v.includes('v0.3.0') && !body.includes('Three.js') && !body.includes('0.160.0');
+    return v.includes('v0.3.1') && !body.includes('Three.js') && !body.includes('0.160.0');
   }));
   check('menu lists 12 nights in the night select', await page.evaluate(() => {
     document.querySelector('#btn-levels').click();
     return document.querySelectorAll('#level-grid .track-card').length === 12;
   }));
+  await waitStable(page, '#btn-levels-back');
   await page.click('#btn-levels-back');
   check('the menu demo is playing the solver route behind the panels', await page.evaluate(() => {
     const i = window.__starwheel.info();
@@ -622,6 +645,14 @@ try {
     return c.active === true && f.comet >= 1 && s !== null &&
       s.x > 0 && s.x < 1280 && s.y > 90 && s.y < 640;
   }));
+  // M3 fix (live playtest NO-GO): the comet pop must survive a
+  // slow capture — it lives 4200ms now, so it is still in the
+  // DOM 2.5s after the wait, naming Gienah.
+  check('M3 fix: the comet pop names Gienah', await page.evaluate(() =>
+    [...document.querySelectorAll('#pops .pop')].some((p) => p.textContent.includes('Comet lights Gienah!'))));
+  await page.waitForTimeout(2500);
+  check('M3 fix: the comet pop is still up 2.5s after the wait', await page.evaluate(() =>
+    [...document.querySelectorAll('#pops .pop')].some((p) => p.textContent.includes('Comet lights Gienah!'))));
   await shot(page, 'comet-night8-1280x720.png');
 
   // --- M2: the grand orrery clears at par 15 -------------------------
@@ -657,6 +688,11 @@ try {
     const bellatrix = window.__starwheel.info().collectors.find((c) => c.id === 'e');
     return el.classList.contains('hidden') && el.textContent === '' && bellatrix.done === true;
   }));
+  // M3 fix (live playtest NO-GO): the clear must be VISIBLE, not
+  // just a hidden toast — a warned star that catches the light
+  // pops gold, naming the resolution.
+  check('M3 fix: Bellatrix pops gold — "caught the light"', await page.evaluate(() =>
+    [...document.querySelectorAll('#pops .pop.gold')].some((p) => p.textContent.includes('Bellatrix caught the light!'))));
   for (let idx = 2; idx < sol12.path.length; idx++) await play12(idx);
   await page.waitForFunction(() => window.__starwheel.state.phase === 'complete', null, { timeout: 15000 });
   check('the grand orrery clears at par 15 (score 1000 + 2400 + 150)', await page.evaluate(() => {
